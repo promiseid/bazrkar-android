@@ -94,7 +94,7 @@ object ExchangeApi {
      * Emulator: http://10.0.2.2:8000
      * Device:  http://<PC-IP>:8000
      */
-    private const val BASE_URL = "http://10.0.2.2:8000"
+    private const val BASE_URL = "http://10.181.254.243:8000"
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
