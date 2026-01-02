@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // اگر قبلاً لاگین کرده بودیم، توکن ذخیره‌شده را روی API ست کن
+        // Ø§Ú¯Ø± Ù‚Ø¨Ù„Ø§Ù‹ Ù„Ø§Ú¯ÛŒÙ† Ú©Ø±Ø¯Ù‡ Ø¨ÙˆØ¯ÛŒÙ…ØŒ ØªÙˆÚ©Ù† Ø°Ø®ÛŒØ±Ù‡â€ŒØ´Ø¯Ù‡ Ø±Ø§ Ø±ÙˆÛŒ API Ø³Øª Ú©Ù†
         val savedToken = AuthManager.getToken(this)
         if (savedToken != null) {
             ExchangeApi.authToken = savedToken
@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// --- تب‌های پایین ---
+// --- ØªØ¨â€ŒÙ‡Ø§ÛŒ Ù¾Ø§ÛŒÛŒÙ† ---
 
 private enum class MainBottomTab {
     HOME,
@@ -193,12 +193,12 @@ private fun HomeScreenBitunix() {
         ) {
             Button(
                 modifier = Modifier.weight(1f),
-                onClick = { /* تراکنش واقعی در تب Wallet */ }
+                onClick = { /* ØªØ±Ø§Ú©Ù†Ø´ ÙˆØ§Ù‚Ø¹ÛŒ Ø¯Ø± ØªØ¨ Wallet */ }
             ) { Text("Send / Receive") }
 
             OutlinedButton(
                 modifier = Modifier.weight(1f),
-                onClick = { /* دمو */ }
+                onClick = { /* Ø¯Ù…Ùˆ */ }
             ) { Text("Deposit USDT") }
         }
     }
@@ -277,9 +277,9 @@ private fun MarketsScreenBitunix() {
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = String.format("%.2f%%", m.change24h),
+                            text = String.format("%.2f%%", m.change24hDouble),
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (m.change24h >= 0)
+                            color = if (m.change24hDouble >= 0)
                                 MaterialTheme.colorScheme.primary
                             else
                                 MaterialTheme.colorScheme.error
@@ -326,14 +326,14 @@ private fun FuturesScreenBitunix() {
         }
 
         Text(
-            text = "تراکنش واقعی فقط در تب Wallet انجام می‌شود.",
+            text = "ØªØ±Ø§Ú©Ù†Ø´ ÙˆØ§Ù‚Ø¹ÛŒ ÙÙ‚Ø· Ø¯Ø± ØªØ¨ Wallet Ø§Ù†Ø¬Ø§Ù… Ù…ÛŒâ€ŒØ´ÙˆØ¯.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
 
-// --- Profile / Assets + حساب سرور ---
+// --- Profile / Assets + Ø­Ø³Ø§Ø¨ Ø³Ø±ÙˆØ± ---
 
 @Composable
 private fun AssetsScreenBitunix() {
@@ -350,7 +350,7 @@ private fun AssetsScreenBitunix() {
     var statusText by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
-    // اگر لاگین هستیم موقع ورود به تب، بالانس را بگیر
+    // Ø§Ú¯Ø± Ù„Ø§Ú¯ÛŒÙ† Ù‡Ø³ØªÛŒÙ… Ù…ÙˆÙ‚Ø¹ ÙˆØ±ÙˆØ¯ Ø¨Ù‡ ØªØ¨ØŒ Ø¨Ø§Ù„Ø§Ù†Ø³ Ø±Ø§ Ø¨Ú¯ÛŒØ±
     LaunchedEffect(isLoggedIn) {
         if (isLoggedIn) {
             val token = AuthManager.getToken(ctx)
@@ -383,7 +383,7 @@ private fun AssetsScreenBitunix() {
             style = MaterialTheme.typography.titleLarge
         )
 
-        // آدرس کیف پول لوکال
+        // Ø¢Ø¯Ø±Ø³ Ú©ÛŒÙ Ù¾ÙˆÙ„ Ù„ÙˆÚ©Ø§Ù„
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(
@@ -400,7 +400,7 @@ private fun AssetsScreenBitunix() {
         }
 
         Text(
-            text = "برای مدیریت کامل کیف روی شبکه، از تب Wallet استفاده کن.",
+            text = "Ø¨Ø±Ø§ÛŒ Ù…Ø¯ÛŒØ±ÛŒØª Ú©Ø§Ù…Ù„ Ú©ÛŒÙ Ø±ÙˆÛŒ Ø´Ø¨Ú©Ù‡ØŒ Ø§Ø² ØªØ¨ Wallet Ø§Ø³ØªÙØ§Ø¯Ù‡ Ú©Ù†.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -437,7 +437,7 @@ private fun AssetsScreenBitunix() {
             Button(
                 onClick = {
                     if (email.isBlank() || password.isBlank()) {
-                        statusText = "ایمیل و پسورد را پر کن."
+                        statusText = "Ø§ÛŒÙ…ÛŒÙ„ Ùˆ Ù¾Ø³ÙˆØ±Ø¯ Ø±Ø§ Ù¾Ø± Ú©Ù†."
                         return@Button
                     }
                     scope.launch {
@@ -463,7 +463,7 @@ private fun AssetsScreenBitunix() {
             Button(
                 onClick = {
                     if (email.isBlank() || password.isBlank()) {
-                        statusText = "ایمیل و پسورد را پر کن."
+                        statusText = "Ø§ÛŒÙ…ÛŒÙ„ Ùˆ Ù¾Ø³ÙˆØ±Ø¯ Ø±Ø§ Ù¾Ø± Ú©Ù†."
                         return@Button
                     }
                     scope.launch {
@@ -551,7 +551,7 @@ private fun AssetsScreenBitunix() {
             }
         } else {
             Text(
-                text = "هنوز لاگین نشده‌ای.",
+                text = "Ù‡Ù†ÙˆØ² Ù„Ø§Ú¯ÛŒÙ† Ù†Ø´Ø¯Ù‡â€ŒØ§ÛŒ.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -567,7 +567,7 @@ private fun AssetsScreenBitunix() {
     }
 }
 
-// --- Wallet تب‌ها ---
+// --- Wallet ØªØ¨â€ŒÙ‡Ø§ ---
 
 private enum class WalletTab(val title: String) {
     OVERVIEW("Overview"),
@@ -626,7 +626,7 @@ private fun WalletScreen() {
         return
     }
 
-    // شبکه‌های سفارشی
+    // Ø´Ø¨Ú©Ù‡â€ŒÙ‡Ø§ÛŒ Ø³ÙØ§Ø±Ø´ÛŒ
     var customNetworks by remember {
         mutableStateOf(loadSavedCustomNetworks(ctx))
     }
@@ -741,7 +741,7 @@ private fun WalletScreen() {
             style = MaterialTheme.typography.titleLarge
         )
         Text(
-            text = "Ethereum • BSC • Polygon • Arbitrum • Bazrkar tokens • Custom RPC",
+            text = "Ethereum â€¢ BSC â€¢ Polygon â€¢ Arbitrum â€¢ Bazrkar tokens â€¢ Custom RPC",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -762,7 +762,7 @@ private fun WalletScreen() {
 
         when (selectedTab) {
             WalletTab.OVERVIEW -> {
-                // Overview UI (خلاصه شده برای جا؛ همون ساختار اصلی خودت)
+                // Overview UI (Ø®Ù„Ø§ØµÙ‡ Ø´Ø¯Ù‡ Ø¨Ø±Ø§ÛŒ Ø¬Ø§Ø› Ù‡Ù…ÙˆÙ† Ø³Ø§Ø®ØªØ§Ø± Ø§ØµÙ„ÛŒ Ø®ÙˆØ¯Øª)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
@@ -941,7 +941,7 @@ private fun WalletScreen() {
                             text = "Send tokens (demo UI)",
                             style = MaterialTheme.typography.titleMedium
                         )
-                        // اینجا می‌تونی همان UI ارسال قبلی‌ات را برگردانی
+                        // Ø§ÛŒÙ†Ø¬Ø§ Ù…ÛŒâ€ŒØªÙˆÙ†ÛŒ Ù‡Ù…Ø§Ù† UI Ø§Ø±Ø³Ø§Ù„ Ù‚Ø¨Ù„ÛŒâ€ŒØ§Øª Ø±Ø§ Ø¨Ø±Ú¯Ø±Ø¯Ø§Ù†ÛŒ
                     }
                 }
             }
@@ -999,13 +999,13 @@ private fun WalletScreen() {
             }
 
             WalletTab.SETTINGS -> {
-                // تنظیمات والت (اینجا می‌تونی کد کامل قبلی‌ات را دوباره قرار بدهی)
+                // ØªÙ†Ø¸ÛŒÙ…Ø§Øª ÙˆØ§Ù„Øª (Ø§ÛŒÙ†Ø¬Ø§ Ù…ÛŒâ€ŒØªÙˆÙ†ÛŒ Ú©Ø¯ Ú©Ø§Ù…Ù„ Ù‚Ø¨Ù„ÛŒâ€ŒØ§Øª Ø±Ø§ Ø¯ÙˆØ¨Ø§Ø±Ù‡ Ù‚Ø±Ø§Ø± Ø¨Ø¯Ù‡ÛŒ)
             }
         }
     }
 }
 
-// --- صفحه لاک با PIN ---
+// --- ØµÙØ­Ù‡ Ù„Ø§Ú© Ø¨Ø§ PIN ---
 
 @Composable
 private fun UnlockScreen(
@@ -1072,7 +1072,7 @@ private fun UnlockScreen(
     }
 }
 
-// ----- ذخیره شبکه‌های سفارشی -----
+// ----- Ø°Ø®ÛŒØ±Ù‡ Ø´Ø¨Ú©Ù‡â€ŒÙ‡Ø§ÛŒ Ø³ÙØ§Ø±Ø´ÛŒ -----
 
 private const val PREFS_CUSTOM_NETS = "custom_rpc_networks_prefs"
 private const val KEY_CUSTOM_NETS_JSON = "custom_rpc_networks_json"
@@ -1126,7 +1126,7 @@ private fun saveCustomNetworks(ctx: Context, custom: List<UsdtNetwork.Custom>) {
     }
 }
 
-// ----- تاریخچه تراکنش لوکال -----
+// ----- ØªØ§Ø±ÛŒØ®Ú†Ù‡ ØªØ±Ø§Ú©Ù†Ø´ Ù„ÙˆÚ©Ø§Ù„ -----
 
 data class LocalTxEntry(
     val hash: String,
@@ -1195,7 +1195,7 @@ private fun TxHistoryRow(tx: LocalTxEntry) {
     }
 }
 
-// ----- چارت آفلاین BTC/USDT -----
+// ----- Ú†Ø§Ø±Øª Ø¢ÙÙ„Ø§ÛŒÙ† BTC/USDT -----
 
 @Composable
 fun BtcUsdtChart(modifier: Modifier = Modifier) {
@@ -1266,7 +1266,7 @@ fun BtcUsdtChart(modifier: Modifier = Modifier) {
     }
 }
 
-// ----- Helperها -----
+// ----- HelperÙ‡Ø§ -----
 
 private fun isValidEthAddress(addr: String): Boolean {
     return addr.length == 42 && addr.startsWith("0x")
@@ -1314,10 +1314,10 @@ private fun SupportChatScreen() {
     var messages by remember { mutableStateOf<List<SupportMessageDto>>(emptyList()) }
 
     var inputText by remember { mutableStateOf("") }
-    var statusText by remember { mutableStateOf("در حال اتصال به پشتیبانی...") }
+    var statusText by remember { mutableStateOf("Ø¯Ø± Ø­Ø§Ù„ Ø§ØªØµØ§Ù„ Ø¨Ù‡ Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ...") }
     var loading by remember { mutableStateOf(false) }
 
-    // موقع ورود به صفحه، همیشه یک ترد جدید می‌سازیم
+    // Ù…ÙˆÙ‚Ø¹ ÙˆØ±ÙˆØ¯ Ø¨Ù‡ ØµÙØ­Ù‡ØŒ Ù‡Ù…ÛŒØ´Ù‡ ÛŒÚ© ØªØ±Ø¯ Ø¬Ø¯ÛŒØ¯ Ù…ÛŒâ€ŒØ³Ø§Ø²ÛŒÙ…
     LaunchedEffect(Unit) {
         try {
             loading = true
@@ -1326,9 +1326,9 @@ private fun SupportChatScreen() {
                 channel = "app"
             )
             threadId = thread.id
-            statusText = "می‌تونی سؤال‌ت رو بپرسی."
+            statusText = "Ù…ÛŒâ€ŒØªÙˆÙ†ÛŒ Ø³Ø¤Ø§Ù„â€ŒØª Ø±Ùˆ Ø¨Ù¾Ø±Ø³ÛŒ."
         } catch (t: Throwable) {
-            statusText = "خطا در ایجاد تیکت: ${t.message}"
+            statusText = "Ø®Ø·Ø§ Ø¯Ø± Ø§ÛŒØ¬Ø§Ø¯ ØªÛŒÚ©Øª: ${t.message}"
         } finally {
             loading = false
         }
@@ -1353,7 +1353,7 @@ private fun SupportChatScreen() {
 
         Divider()
 
-        // لیست پیام‌ها
+        // Ù„ÛŒØ³Øª Ù¾ÛŒØ§Ù…â€ŒÙ‡Ø§
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -1389,7 +1389,7 @@ private fun SupportChatScreen() {
             }
         }
 
-        // اینپوت و دکمه ارسال
+        // Ø§ÛŒÙ†Ù¾ÙˆØª Ùˆ Ø¯Ú©Ù…Ù‡ Ø§Ø±Ø³Ø§Ù„
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1400,12 +1400,12 @@ private fun SupportChatScreen() {
                 onValueChange = { inputText = it },
                 modifier = Modifier.weight(1f),
                 maxLines = 4,
-                label = { Text("پیام خودت را بنویس...") }
+                label = { Text("Ù¾ÛŒØ§Ù… Ø®ÙˆØ¯Øª Ø±Ø§ Ø¨Ù†ÙˆÛŒØ³...") }
             )
             Button(
                 onClick = {
                     val tid = threadId ?: run {
-                        statusText = "ترد پشتیبانی هنوز آماده نیست."
+                        statusText = "ØªØ±Ø¯ Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ù‡Ù†ÙˆØ² Ø¢Ù…Ø§Ø¯Ù‡ Ù†ÛŒØ³Øª."
                         return@Button
                     }
                     if (inputText.isBlank()) return@Button
@@ -1421,9 +1421,9 @@ private fun SupportChatScreen() {
                                 reply.user_message,
                                 reply.ai_message
                             )
-                            statusText = "پاسخ AI دریافت شد."
+                            statusText = "Ù¾Ø§Ø³Ø® AI Ø¯Ø±ÛŒØ§ÙØª Ø´Ø¯."
                         } catch (t: Throwable) {
-                            statusText = "خطا در ارسال/دریافت: ${t.message}"
+                            statusText = "Ø®Ø·Ø§ Ø¯Ø± Ø§Ø±Ø³Ø§Ù„/Ø¯Ø±ÛŒØ§ÙØª: ${t.message}"
                         } finally {
                             loading = false
                         }
@@ -1431,7 +1431,7 @@ private fun SupportChatScreen() {
                 },
                 enabled = !loading
             ) {
-                Text(if (loading) "..." else "ارسال")
+                Text(if (loading) "..." else "Ø§Ø±Ø³Ø§Ù„")
             }
         }
     }

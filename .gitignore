@@ -19,3 +19,7 @@ Thumbs.db
 # Keystore (خیلی مهم)
 *.jks
 *.keystore
+
+# Local backups
+*.bak
+

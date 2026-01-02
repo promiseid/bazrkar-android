@@ -1,5 +1,6 @@
 package com.bazrkar.perpwalletapp
 
+import android.os.Build
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import kotlinx.coroutines.Dispatchers
@@ -11,28 +12,59 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-// ---------- DTO ها ----------
+data class ApiErrorDto(
+    val code: String? = null,
+    val message: String? = null,
+    val details: Any? = null
+)
+
+data class ApiEnvelopeDto<T>(
+    val success: Boolean,
+    val data: T? = null,
+    val error: ApiErrorDto? = null
+)
 
 data class MarketDto(
     val symbol: String,
     val base: String,
     val quote: String,
-    val price: Double,
-    val change24h: Double,
-    val vol24h: Double? = null
-)
+    val price: String,
+    val change24h: String,
+    val vol24h: String? = null
+) {
+    val change24hDouble: Double get() = change24h.toDoubleOrNull() ?: 0.0
+}
 
 data class BalanceDto(
+    val asset_id: Long? = null,
     val symbol: String,
-    val balance: Double
+    val balance: String,
+    val locked: String? = null
+)
+
+data class BalancesResponseDto(
+    val success: Boolean,
+    val balances: List<BalanceDto> = emptyList()
+)
+
+data class UserDto(
+    val id: Long,
+    val name: String,
+    val email: String
+)
+
+data class AuthDataDto(
+    val message: String? = null,
+    val user: UserDto,
+    val token: String,
+    val token_type: String? = null
 )
 
 data class AuthResponseDto(
     val token: String,
-    val email: String          // غیر nullable تا با AuthManager.saveAuth جور شود
+    val email: String
 )
 
-// ---------- AI Support DTO ها ----------
 
 data class SupportThreadDto(
     val id: Long,
@@ -58,7 +90,11 @@ object ExchangeApi {
     private val mapper = jacksonObjectMapper()
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
-    private const val BASE_URL = "http://10.124.122.243:8000"
+    /**
+     * Emulator: http://10.0.2.2:8000
+     * Device:  http://<PC-IP>:8000
+     */
+    private const val BASE_URL = "http://10.0.2.2:8000"
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -66,22 +102,16 @@ object ExchangeApi {
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    /**
-     * توکن صرافی (نه کیف‌پول لوکال)
-     */
     var authToken: String? = null
 
-    // ---------- Auth (login / register) ----------
+    private fun bearerHeader(token: String) = "Bearer $token"
 
-    private suspend fun authCall(
-        endpoint: String,
-        email: String,
-        password: String
-    ): AuthResponseDto = withContext(Dispatchers.IO) {
-        val bodyMap = mapOf(
-            "email" to email,
-            "password" to password
-        )
+    private fun deviceName(): String {
+        val model = (Build.MODEL ?: "android").take(60)
+        return "android-$model"
+    }
+
+    private suspend fun postJson(endpoint: String, bodyMap: Map<String, Any?>): String = withContext(Dispatchers.IO) {
         val jsonBody = mapper.writeValueAsString(bodyMap)
         val body = jsonBody.toRequestBody(JSON)
 
@@ -91,129 +121,109 @@ object ExchangeApi {
             .build()
 
         client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val msg = resp.body?.string()
-                throw IOException("HTTP ${resp.code}: $msg")
-            }
-            val bodyStr = resp.body?.string() ?: throw IOException("Empty body")
-            mapper.readValue<AuthResponseDto>(bodyStr)
+            val bodyStr = resp.body?.string()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
+            bodyStr ?: throw IOException("Empty body")
         }
     }
 
     suspend fun login(email: String, password: String): AuthResponseDto {
-        val resp = authCall(
-            endpoint = "$BASE_URL/api/auth/login.php",
-            email = email,
-            password = password
+        val bodyStr = postJson(
+            endpoint = "$BASE_URL/api/auth/login",
+            bodyMap = mapOf(
+                "email" to email,
+                "password" to password,
+                "device_name" to deviceName()
+            )
         )
-        authToken = resp.token
-        return resp
+
+        val env = mapper.readValue<ApiEnvelopeDto<AuthDataDto>>(bodyStr)
+        if (!env.success || env.data == null) throw IOException(env.error?.message ?: "Login failed")
+
+        authToken = env.data.token
+        return AuthResponseDto(token = env.data.token, email = env.data.user.email)
     }
 
     suspend fun register(email: String, password: String): AuthResponseDto {
-        val resp = authCall(
-            endpoint = "$BASE_URL/api/auth/register.php",
-            email = email,
-            password = password
-        )
-        authToken = resp.token
-        return resp
-    }
+        val name = email.substringBefore("@").ifBlank { "user" }
 
-    // ---------- Markets ----------
+        val bodyStr = postJson(
+            endpoint = "$BASE_URL/api/auth/register",
+            bodyMap = mapOf(
+                "name" to name,
+                "email" to email,
+                "password" to password,
+                "device_name" to deviceName()
+            )
+        )
+
+        val env = mapper.readValue<ApiEnvelopeDto<AuthDataDto>>(bodyStr)
+        if (!env.success || env.data == null) throw IOException(env.error?.message ?: "Register failed")
+
+        authToken = env.data.token
+        return AuthResponseDto(token = env.data.token, email = env.data.user.email)
+    }
 
     suspend fun getMarkets(): List<MarketDto> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/api/markets.php")
+            .url("$BASE_URL/api/markets")
             .get()
             .build()
 
         client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val msg = resp.body?.string()
-                throw IOException("HTTP ${resp.code}: $msg")
-            }
-            val bodyStr = resp.body?.string() ?: "[]"
-            mapper.readValue<List<MarketDto>>(bodyStr)
+            val bodyStr = resp.body?.string()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
+            mapper.readValue<List<MarketDto>>(bodyStr ?: "[]")
         }
     }
-
-    // ---------- Balances (حساب صرافی روی سرور) ----------
 
     suspend fun getBalances(): List<BalanceDto> = withContext(Dispatchers.IO) {
         val token = authToken ?: throw IOException("Not logged in")
 
         val request = Request.Builder()
-            .url("$BASE_URL/api/account/balances.php")
+            .url("$BASE_URL/api/wallet/balances")
             .get()
-            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Authorization", bearerHeader(token))
             .build()
 
         client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val msg = resp.body?.string()
-                throw IOException("HTTP ${resp.code}: $msg")
-            }
-            val bodyStr = resp.body?.string() ?: "[]"
-            mapper.readValue<List<BalanceDto>>(bodyStr)
+            val bodyStr = resp.body?.string()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
+            val parsed = mapper.readValue<BalancesResponseDto>(bodyStr ?: "{}")
+            if (!parsed.success) throw IOException("Failed to load balances")
+            parsed.balances
         }
     }
 
-    // ---------- AI Support: ایجاد ترد ----------
+    // ---------- AI Support ----------
 
     suspend fun createSupportThread(
         subject: String? = null,
         channel: String = "app"
     ): SupportThreadDto = withContext(Dispatchers.IO) {
-        // فعلاً بدون لاگین و بدون Authorization کار می‌کنیم
 
-        val bodyMap = mapOf(
-            "subject" to subject,
-            "channel" to channel,
-            "language" to "fa"
+        val bodyStr = postJson(
+            endpoint = "$BASE_URL/api/v1/support/threads",
+            bodyMap = mapOf(
+                "subject" to subject,
+                "channel" to channel,
+                "language" to "fa"
+            )
         )
-        val jsonBody = mapper.writeValueAsString(bodyMap)
-        val body = jsonBody.toRequestBody(JSON)
 
-        val request = Request.Builder()
-            .url("$BASE_URL/api/v1/support/threads")
-            .post(body)
-            .build()
-
-        client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val msg = resp.body?.string()
-                throw IOException("HTTP ${resp.code}: $msg")
-            }
-            val bodyStr = resp.body?.string() ?: throw IOException("Empty body")
-            mapper.readValue<SupportThreadDto>(bodyStr)
-        }
+        mapper.readValue<SupportThreadDto>(bodyStr)
     }
-
-    // ---------- AI Support: ارسال پیام و گرفتن جواب ----------
 
     suspend fun sendSupportMessage(
         threadId: Long,
         message: String
     ): SupportReplyDto = withContext(Dispatchers.IO) {
-        // اینجا هم بدون Authorization چون سرور فعلاً لازم ندارد
 
-        val bodyMap = mapOf("message" to message)
-        val jsonBody = mapper.writeValueAsString(bodyMap)
-        val body = jsonBody.toRequestBody(JSON)
+        val bodyStr = postJson(
+            endpoint = "$BASE_URL/api/v1/support/threads/$threadId/messages",
+            bodyMap = mapOf("message" to message)
+        )
 
-        val request = Request.Builder()
-            .url("$BASE_URL/api/v1/support/threads/$threadId/messages")
-            .post(body)
-            .build()
-
-        client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val msg = resp.body?.string()
-                throw IOException("HTTP ${resp.code}: $msg")
-            }
-            val bodyStr = resp.body?.string() ?: throw IOException("Empty body")
-            mapper.readValue<SupportReplyDto>(bodyStr)
-        }
+        mapper.readValue<SupportReplyDto>(bodyStr)
     }
 }
