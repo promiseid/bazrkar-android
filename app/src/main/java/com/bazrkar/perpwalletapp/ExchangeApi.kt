@@ -65,7 +65,6 @@ data class AuthResponseDto(
     val email: String
 )
 
-
 data class SupportThreadDto(
     val id: Long,
     val status: String,
@@ -91,10 +90,23 @@ object ExchangeApi {
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
     /**
-     * Emulator: http://10.0.2.2:8000
-     * Device:  http://<PC-IP>:8000
+     * LOCAL DEV:
+     * - PC: keep port-forward running:
+     *     kubectl -n bazrkar port-forward --address 127.0.0.1 svc/bazrkar-nginx 18080:80
+     *
+     * - Emulator should call PC via:
+     *     http://10.0.2.2:18080
+     *
+     * - Physical device (USB debugging) use adb reverse:
+     *     adb reverse tcp:18080 tcp:18080
+     *   then device calls:
+     *     http://127.0.0.1:18080
+     *
+     * If you want LAN/Wi-Fi access, you can override:
+     *   ExchangeApi.setBaseUrlOverride("http://<PC-LAN-IP>:18080")
      */
-    private const val BASE_URL = "http://10.181.254.243:8000"
+    private const val BASE_URL_EMULATOR = "http://10.0.2.2:18080"
+    private const val BASE_URL_DEVICE_ADB_REVERSE = "http://127.0.0.1:18080"
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -102,7 +114,15 @@ object ExchangeApi {
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
     var authToken: String? = null
+
+    @Volatile
+    private var baseUrlOverride: String? = null
+
+    fun setBaseUrlOverride(url: String?) {
+        baseUrlOverride = url?.trim()?.trimEnd('/')
+    }
 
     private fun bearerHeader(token: String) = "Bearer $token"
 
@@ -111,25 +131,53 @@ object ExchangeApi {
         return "android-$model"
     }
 
-    private suspend fun postJson(endpoint: String, bodyMap: Map<String, Any?>): String = withContext(Dispatchers.IO) {
-        val jsonBody = mapper.writeValueAsString(bodyMap)
-        val body = jsonBody.toRequestBody(JSON)
+    // ساده و کافی برای تشخیص Emulator
+    private fun isProbablyEmulator(): Boolean {
+        val fingerprint = Build.FINGERPRINT ?: ""
+        val model = Build.MODEL ?: ""
+        val manufacturer = Build.MANUFACTURER ?: ""
+        return fingerprint.startsWith("generic")
+                || fingerprint.lowercase().contains("emulator")
+                || model.contains("Emulator", ignoreCase = true)
+                || model.contains("Android SDK built for", ignoreCase = true)
+                || manufacturer.contains("Genymotion", ignoreCase = true)
+    }
 
-        val request = Request.Builder()
-            .url(endpoint)
-            .post(body)
-            .build()
+    private fun baseUrl(): String {
+        val override = baseUrlOverride
+        if (!override.isNullOrBlank()) return override
 
-        client.newCall(request).execute().use { resp ->
-            val bodyStr = resp.body?.string()
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
-            bodyStr ?: throw IOException("Empty body")
+        return if (isProbablyEmulator()) {
+            BASE_URL_EMULATOR
+        } else {
+            BASE_URL_DEVICE_ADB_REVERSE
         }
     }
 
+    private suspend fun postJson(endpoint: String, bodyMap: Map<String, Any?>): String =
+        withContext(Dispatchers.IO) {
+
+            val jsonBody = mapper.writeValueAsString(bodyMap)
+            val body = jsonBody.toRequestBody(JSON)
+
+            val request = Request.Builder()
+                .url(endpoint)
+                .post(body)
+                .addHeader("Accept", "application/json")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("User-Agent", deviceName())
+                .build()
+
+            client.newCall(request).execute().use { resp ->
+                val bodyStr = resp.body?.string()
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
+                bodyStr ?: throw IOException("Empty body")
+            }
+        }
+
     suspend fun login(email: String, password: String): AuthResponseDto {
         val bodyStr = postJson(
-            endpoint = "$BASE_URL/api/auth/login",
+            endpoint = "${baseUrl()}/api/auth/login",
             bodyMap = mapOf(
                 "email" to email,
                 "password" to password,
@@ -148,7 +196,7 @@ object ExchangeApi {
         val name = email.substringBefore("@").ifBlank { "user" }
 
         val bodyStr = postJson(
-            endpoint = "$BASE_URL/api/auth/register",
+            endpoint = "${baseUrl()}/api/auth/register",
             bodyMap = mapOf(
                 "name" to name,
                 "email" to email,
@@ -166,8 +214,10 @@ object ExchangeApi {
 
     suspend fun getMarkets(): List<MarketDto> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/api/markets")
+            .url("${baseUrl()}/api/markets")
             .get()
+            .addHeader("Accept", "application/json")
+            .addHeader("User-Agent", deviceName())
             .build()
 
         client.newCall(request).execute().use { resp ->
@@ -181,9 +231,11 @@ object ExchangeApi {
         val token = authToken ?: throw IOException("Not logged in")
 
         val request = Request.Builder()
-            .url("$BASE_URL/api/wallet/balances")
+            .url("${baseUrl()}/api/wallet/balances")
             .get()
             .addHeader("Authorization", bearerHeader(token))
+            .addHeader("Accept", "application/json")
+            .addHeader("User-Agent", deviceName())
             .build()
 
         client.newCall(request).execute().use { resp ->
@@ -201,16 +253,14 @@ object ExchangeApi {
         subject: String? = null,
         channel: String = "app"
     ): SupportThreadDto = withContext(Dispatchers.IO) {
-
         val bodyStr = postJson(
-            endpoint = "$BASE_URL/api/v1/support/threads",
+            endpoint = "${baseUrl()}/api/v1/support/threads",
             bodyMap = mapOf(
                 "subject" to subject,
                 "channel" to channel,
                 "language" to "fa"
             )
         )
-
         mapper.readValue<SupportThreadDto>(bodyStr)
     }
 
@@ -218,12 +268,10 @@ object ExchangeApi {
         threadId: Long,
         message: String
     ): SupportReplyDto = withContext(Dispatchers.IO) {
-
         val bodyStr = postJson(
-            endpoint = "$BASE_URL/api/v1/support/threads/$threadId/messages",
+            endpoint = "${baseUrl()}/api/v1/support/threads/$threadId/messages",
             bodyMap = mapOf("message" to message)
         )
-
         mapper.readValue<SupportReplyDto>(bodyStr)
     }
 }
