@@ -20,17 +20,21 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,8 +44,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+
+// ---------- Bitunix-like Dark Theme (local, no Gradle changes) ----------
+private val BitunixDarkScheme = darkColorScheme(
+    background = Color(0xFF0B0F14),
+    surface = Color(0xFF101621),
+    onSurface = Color(0xFFE6E8EE),
+    onSurfaceVariant = Color(0xFF9AA4B2),
+    primary = Color(0xFF22C55E), // سبز شبیه Bitunix
+    onPrimary = Color(0xFF07120B),
+    error = Color(0xFFF87171)
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,7 +68,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = BitunixDarkScheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -71,37 +87,54 @@ private fun BitunixLikeRoot() {
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = Color(0xFF0F1520),
+                tonalElevation = 0.dp
+            ) {
+                val itemColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    unselectedIconColor = Color(0xFF9AA4B2),
+                    unselectedTextColor = Color(0xFF9AA4B2),
+                    indicatorColor = Color(0xFF151C28)
+                )
+
                 NavigationBarItem(
                     selected = currentTab == MainTab.HOME,
                     onClick = { currentTab = MainTab.HOME },
                     icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
-                    label = { Text("Home") }
+                    label = { Text("Home") },
+                    colors = itemColors
                 )
                 NavigationBarItem(
                     selected = currentTab == MainTab.MARKETS,
                     onClick = { currentTab = MainTab.MARKETS },
                     icon = { Icon(Icons.Filled.Star, contentDescription = "Markets") },
-                    label = { Text("Markets") }
+                    label = { Text("Markets") },
+                    colors = itemColors
                 )
                 NavigationBarItem(
                     selected = currentTab == MainTab.FUTURES,
                     onClick = { currentTab = MainTab.FUTURES },
                     icon = { Icon(Icons.Filled.Info, contentDescription = "Futures") },
-                    label = { Text("Futures") }
+                    label = { Text("Futures") },
+                    colors = itemColors
                 )
                 NavigationBarItem(
                     selected = currentTab == MainTab.TRADE,
                     onClick = { currentTab = MainTab.TRADE },
                     icon = { Icon(Icons.Filled.Info, contentDescription = "Trade") },
-                    label = { Text("Trade") }
+                    label = { Text("Trade") },
+                    colors = itemColors
                 )
                 NavigationBarItem(
                     selected = currentTab == MainTab.ASSETS,
                     onClick = { currentTab = MainTab.ASSETS },
                     icon = { Icon(Icons.Filled.Person, contentDescription = "Assets") },
-                    label = { Text("Assets") }
+                    label = { Text("Assets") },
+                    colors = itemColors
                 )
             }
         }
@@ -128,19 +161,48 @@ private fun HomeScreen() {
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Home", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Home",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = Color(0xFF101621),
+                contentColor = MaterialTheme.colorScheme.onSurface
+            )
+        ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Total Balance (USDT)", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "Total Balance (USDT)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text("—", style = MaterialTheme.typography.headlineMedium)
-                Text("Today's PnL: —", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Today's PnL: —",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(modifier = Modifier.weight(1f), onClick = { }) { Text("Add Funds") }
-            OutlinedButton(modifier = Modifier.weight(1f), onClick = { }) { Text("Tasks") }
+            Button(
+                modifier = Modifier.weight(1f),
+                onClick = { },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) { Text("Add Funds") }
+
+            OutlinedButton(
+                modifier = Modifier.weight(1f),
+                onClick = { }
+            ) { Text("Tasks") }
         }
     }
 }
@@ -174,23 +236,37 @@ private fun MarketsScreen() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Markets", style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = { reloadKey++ }) { Text("Refresh") }
+            Text(
+                "Markets",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            TextButton(onClick = { reloadKey++ }) {
+                Text("Refresh", color = MaterialTheme.colorScheme.primary)
+            }
         }
 
-        if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (loading) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
 
         error?.let { msg ->
             Text("Error: $msg", color = MaterialTheme.colorScheme.error)
         }
 
         if (!loading && error == null && markets.isEmpty()) {
-            Text("No markets yet.")
+            Text("No markets yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(markets) { m ->
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFF101621),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -198,14 +274,21 @@ private fun MarketsScreen() {
                     ) {
                         Column {
                             Text(m.symbol, style = MaterialTheme.typography.titleMedium)
-                            Text("${m.base}/${m.quote}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${m.base}/${m.quote}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(m.price, style = MaterialTheme.typography.bodyMedium)
                             val ch = m.change24hDouble
                             Text(
                                 String.format(Locale.US, "%.2f%%", ch),
-                                color = if (ch >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                color = if (ch >= 0)
+                                    MaterialTheme.colorScheme.primary
+                                else
+                                    MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -217,21 +300,21 @@ private fun MarketsScreen() {
 
 @Composable private fun FuturesScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Futures", style = MaterialTheme.typography.titleLarge)
-        Text("بعداً Positions / PnL / Leverage مثل Bitunix اضافه می‌شود.")
+        Text("Futures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text("بعداً Positions / PnL / Leverage مثل Bitunix اضافه می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable private fun TradeScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Trade", style = MaterialTheme.typography.titleLarge)
-        Text("بعداً OrderBook + Buy/Sell panel مثل Bitunix اضافه می‌شود.")
+        Text("Trade", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text("بعداً OrderBook + Buy/Sell panel مثل Bitunix اضافه می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable private fun AssetsScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Assets", style = MaterialTheme.typography.titleLarge)
-        Text("بعداً Balances + Deposit/Withdraw history مثل Bitunix اضافه می‌شود.")
+        Text("Assets", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text("بعداً Balances + Deposit/Withdraw history مثل Bitunix اضافه می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
