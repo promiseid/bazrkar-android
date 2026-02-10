@@ -42,8 +42,7 @@ data class BalanceDto(
     val locked: String? = null
 )
 
-data class BalancesResponseDto(
-    val success: Boolean,
+data class BalancesDataDto(
     val balances: List<BalanceDto> = emptyList()
 )
 
@@ -63,6 +62,21 @@ data class AuthDataDto(
 data class AuthResponseDto(
     val token: String,
     val email: String
+)
+
+/**
+ * /api/home response (backend):
+ * success:true,
+ * data:{
+ *   markets:[...],
+ *   me:{...}?,          // only when Authorization Bearer token is provided
+ *   balances:[...]?     // only when Authorization Bearer token is provided
+ * }
+ */
+data class HomeDataDto(
+    val markets: List<MarketDto> = emptyList(),
+    val me: UserDto? = null,
+    val balances: List<BalanceDto> = emptyList()
 )
 
 data class SupportThreadDto(
@@ -131,7 +145,6 @@ object ExchangeApi {
         return "android-$model"
     }
 
-    // ساده و کافی برای تشخیص Emulator
     private fun isProbablyEmulator(): Boolean {
         val fingerprint = Build.FINGERPRINT ?: ""
         val model = Build.MODEL ?: ""
@@ -147,11 +160,7 @@ object ExchangeApi {
         val override = baseUrlOverride
         if (!override.isNullOrBlank()) return override
 
-        return if (isProbablyEmulator()) {
-            BASE_URL_EMULATOR
-        } else {
-            BASE_URL_DEVICE_ADB_REVERSE
-        }
+        return if (isProbablyEmulator()) BASE_URL_EMULATOR else BASE_URL_DEVICE_ADB_REVERSE
     }
 
     private suspend fun postJson(endpoint: String, bodyMap: Map<String, Any?>): String =
@@ -227,6 +236,38 @@ object ExchangeApi {
         }
     }
 
+    /**
+     * Home endpoint supports optional auth:
+     * - without token: returns {markets}
+     * - with token: returns {markets, me, balances}
+     */
+    suspend fun getHome(): HomeDataDto = withContext(Dispatchers.IO) {
+        val token = authToken
+
+        val builder = Request.Builder()
+            .url("${baseUrl()}/api/home")
+            .get()
+            .addHeader("Accept", "application/json")
+            .addHeader("User-Agent", deviceName())
+
+        if (!token.isNullOrBlank()) {
+            builder.addHeader("Authorization", bearerHeader(token))
+        }
+
+        val request = builder.build()
+
+        client.newCall(request).execute().use { resp ->
+            val bodyStr = resp.body?.string()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
+
+            val env = mapper.readValue<ApiEnvelopeDto<HomeDataDto>>(bodyStr ?: "{}")
+            if (!env.success || env.data == null) {
+                throw IOException(env.error?.message ?: "Failed to load home")
+            }
+            env.data
+        }
+    }
+
     suspend fun getBalances(): List<BalanceDto> = withContext(Dispatchers.IO) {
         val token = authToken ?: throw IOException("Not logged in")
 
@@ -241,9 +282,13 @@ object ExchangeApi {
         client.newCall(request).execute().use { resp ->
             val bodyStr = resp.body?.string()
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
-            val parsed = mapper.readValue<BalancesResponseDto>(bodyStr ?: "{}")
-            if (!parsed.success) throw IOException("Failed to load balances")
-            parsed.balances
+
+            // ✅ matches your backend response: { success, data: { balances: [...] } }
+            val env = mapper.readValue<ApiEnvelopeDto<BalancesDataDto>>(bodyStr ?: "{}")
+            if (!env.success || env.data == null) {
+                throw IOException(env.error?.message ?: "Failed to load balances")
+            }
+            env.data.balances
         }
     }
 

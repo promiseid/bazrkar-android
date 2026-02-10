@@ -46,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 
 // ---------- Bitunix-like Dark Theme (local, no Gradle changes) ----------
@@ -155,17 +157,91 @@ private fun BitunixLikeRoot() {
     }
 }
 
+private fun parseDecimalSafe(value: String?): BigDecimal {
+    if (value.isNullOrBlank()) return BigDecimal.ZERO
+    return try {
+        BigDecimal(value.trim())
+    } catch (_: Throwable) {
+        BigDecimal.ZERO
+    }
+}
+
+private fun formatUsdt(value: BigDecimal): String {
+    // Bitunix-like: show 2 decimals
+    val rounded = value.setScale(2, RoundingMode.DOWN)
+    return "$" + rounded.toPlainString()
+}
+
 @Composable
 private fun HomeScreen() {
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    var totalUsdt by remember { mutableStateOf<BigDecimal?>(null) }
+    var meEmail by remember { mutableStateOf<String?>(null) }
+
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reloadKey) {
+        loading = true
+        try {
+            val home = ExchangeApi.getHome()
+
+            // For now, mimic Bitunix total using USDT balance.
+            // Later we'll do full valuation across assets using market prices.
+            val usdt = home.balances.firstOrNull { it.symbol.equals("USDT", ignoreCase = true) }
+            val usdtBal = parseDecimalSafe(usdt?.balance)
+
+            totalUsdt = usdtBal
+            meEmail = home.me?.email
+            error = null
+        } catch (t: Throwable) {
+            error = t.message ?: t.toString()
+            totalUsdt = null
+            meEmail = null
+        } finally {
+            loading = false
+        }
+    }
+
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            "Home",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Home",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                meEmail?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            TextButton(onClick = { reloadKey++ }) {
+                Text("Refresh", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+
+        if (loading) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        error?.let { msg ->
+            Text("Error: $msg", color = MaterialTheme.colorScheme.error)
+        }
 
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -180,7 +256,15 @@ private fun HomeScreen() {
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text("—", style = MaterialTheme.typography.headlineMedium)
+
+                val totalText = when {
+                    loading -> "Loading…"
+                    totalUsdt != null -> formatUsdt(totalUsdt!!)
+                    else -> "—"
+                }
+
+                Text(totalText, style = MaterialTheme.typography.headlineMedium)
+
                 Text(
                     "Today's PnL: —",
                     style = MaterialTheme.typography.bodyMedium,
@@ -192,7 +276,7 @@ private fun HomeScreen() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 modifier = Modifier.weight(1f),
-                onClick = { },
+                onClick = { /* later: navigate to Deposit/Assets */ },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -201,8 +285,16 @@ private fun HomeScreen() {
 
             OutlinedButton(
                 modifier = Modifier.weight(1f),
-                onClick = { }
+                onClick = { /* later */ }
             ) { Text("Tasks") }
+        }
+
+        // Optional hint if user isn't logged in (balances will be empty)
+        if (!loading && error == null && totalUsdt == null) {
+            Text(
+                "Tip: Login to see balances.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -228,7 +320,9 @@ private fun MarketsScreen() {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -268,7 +362,9 @@ private fun MarketsScreen() {
                     )
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -298,23 +394,47 @@ private fun MarketsScreen() {
     }
 }
 
-@Composable private fun FuturesScreen() {
+@Composable
+private fun FuturesScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Futures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-        Text("بعداً Positions / PnL / Leverage مثل Bitunix اضافه می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "Futures",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            "بعداً Positions / PnL / Leverage مثل Bitunix اضافه می‌شود.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
-@Composable private fun TradeScreen() {
+@Composable
+private fun TradeScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Trade", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-        Text("بعداً OrderBook + Buy/Sell panel مثل Bitunix اضافه می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "Trade",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            "بعداً OrderBook + Buy/Sell panel مثل Bitunix اضافه می‌شود.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
-@Composable private fun AssetsScreen() {
+@Composable
+private fun AssetsScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Assets", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-        Text("بعداً Balances + Deposit/Withdraw history مثل Bitunix اضافه می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "Assets",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            "بعداً Balances + Deposit/Withdraw history مثل Bitunix اضافه می‌شود.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
