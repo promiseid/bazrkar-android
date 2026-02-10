@@ -1,6 +1,7 @@
 package com.bazrkar.perpwalletapp
 
 import android.os.Build
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ data class ApiErrorDto(
     val details: Any? = null
 )
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class ApiEnvelopeDto<T>(
     val success: Boolean,
     val data: T? = null,
@@ -103,22 +105,6 @@ object ExchangeApi {
     private val mapper = jacksonObjectMapper()
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
-    /**
-     * LOCAL DEV:
-     * - PC: keep port-forward running:
-     *     kubectl -n bazrkar port-forward --address 127.0.0.1 svc/bazrkar-nginx 18080:80
-     *
-     * - Emulator should call PC via:
-     *     http://10.0.2.2:18080
-     *
-     * - Physical device (USB debugging) use adb reverse:
-     *     adb reverse tcp:18080 tcp:18080
-     *   then device calls:
-     *     http://127.0.0.1:18080
-     *
-     * If you want LAN/Wi-Fi access, you can override:
-     *   ExchangeApi.setBaseUrlOverride("http://<PC-LAN-IP>:18080")
-     */
     private const val BASE_URL_EMULATOR = "http://10.0.2.2:18080"
     private const val BASE_URL_DEVICE_ADB_REVERSE = "http://127.0.0.1:18080"
 
@@ -159,7 +145,6 @@ object ExchangeApi {
     private fun baseUrl(): String {
         val override = baseUrlOverride
         if (!override.isNullOrBlank()) return override
-
         return if (isProbablyEmulator()) BASE_URL_EMULATOR else BASE_URL_DEVICE_ADB_REVERSE
     }
 
@@ -236,11 +221,6 @@ object ExchangeApi {
         }
     }
 
-    /**
-     * Home endpoint supports optional auth:
-     * - without token: returns {markets}
-     * - with token: returns {markets, me, balances}
-     */
     suspend fun getHome(): HomeDataDto = withContext(Dispatchers.IO) {
         val token = authToken
 
@@ -283,7 +263,6 @@ object ExchangeApi {
             val bodyStr = resp.body?.string()
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
 
-            // ✅ matches your backend response: { success, data: { balances: [...] } }
             val env = mapper.readValue<ApiEnvelopeDto<BalancesDataDto>>(bodyStr ?: "{}")
             if (!env.success || env.data == null) {
                 throw IOException(env.error?.message ?: "Failed to load balances")
@@ -291,8 +270,6 @@ object ExchangeApi {
             env.data.balances
         }
     }
-
-    // ---------- AI Support ----------
 
     suspend fun createSupportThread(
         subject: String? = null,
