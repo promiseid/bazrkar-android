@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,11 +43,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
@@ -75,17 +83,44 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    BitunixLikeRoot()
+                    AppEntry()
                 }
             }
         }
     }
 }
 
+@Composable
+private fun AppEntry() {
+    val ctx = LocalContext.current
+
+    var authed by remember {
+        mutableStateOf(!AuthManager.getToken(ctx).isNullOrBlank())
+    }
+
+    if (!authed) {
+        LoginScreen(
+            onLoggedIn = { email, token ->
+                ExchangeApi.authToken = token
+                AuthManager.saveAuth(ctx, email = email, token = token)
+                authed = true
+            }
+        )
+    } else {
+        BitunixLikeRoot(
+            onLogout = {
+                AuthManager.clear(ctx)
+                ExchangeApi.authToken = null
+                authed = false
+            }
+        )
+    }
+}
+
 private enum class MainTab { HOME, MARKETS, FUTURES, TRADE, ASSETS }
 
 @Composable
-private fun BitunixLikeRoot() {
+private fun BitunixLikeRoot(onLogout: () -> Unit) {
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
 
     Scaffold(
@@ -151,7 +186,7 @@ private fun BitunixLikeRoot() {
                 MainTab.MARKETS -> MarketsScreen()
                 MainTab.FUTURES -> FuturesScreen()
                 MainTab.TRADE -> TradeScreen()
-                MainTab.ASSETS -> AssetsScreen()
+                MainTab.ASSETS -> AssetsScreen(onLogout = onLogout)
             }
         }
     }
@@ -188,7 +223,7 @@ private fun HomeScreen() {
             val home = ExchangeApi.getHome()
 
             // For now, mimic Bitunix total using USDT balance.
-            // Later we'll do full valuation across assets using market prices.
+            // Later: full valuation across assets using market prices.
             val usdt = home.balances.firstOrNull { it.symbol.equals("USDT", ignoreCase = true) }
             val usdtBal = parseDecimalSafe(usdt?.balance)
 
@@ -287,14 +322,6 @@ private fun HomeScreen() {
                 modifier = Modifier.weight(1f),
                 onClick = { /* later */ }
             ) { Text("Tasks") }
-        }
-
-        // Optional hint if user isn't logged in (balances will be empty)
-        if (!loading && error == null && totalUsdt == null) {
-            Text(
-                "Tip: Login to see balances.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -425,8 +452,13 @@ private fun TradeScreen() {
 }
 
 @Composable
-private fun AssetsScreen() {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+private fun AssetsScreen(onLogout: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Text(
             "Assets",
             style = MaterialTheme.typography.titleLarge,
@@ -434,6 +466,146 @@ private fun AssetsScreen() {
         )
         Text(
             "بعداً Balances + Deposit/Withdraw history مثل Bitunix اضافه می‌شود.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        OutlinedButton(
+            onClick = onLogout,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Logout")
+        }
+    }
+}
+
+/**
+ * Minimal Auth UI (fast, low-risk):
+ * - Login/Register
+ * - Saves token using AuthManager
+ * - Sets ExchangeApi.authToken
+ */
+@Composable
+private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var email by remember { mutableStateOf("test@example.com") }
+    var password by remember { mutableStateOf("password") }
+
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            "Sign in",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            "Use your exchange account to see balances.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = Color(0xFF101621),
+                contentColor = MaterialTheme.colorScheme.onSurface
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next
+                    )
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    )
+                )
+
+                if (loading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                error?.let {
+                    Text("Error: $it", color = MaterialTheme.colorScheme.error)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        enabled = !loading,
+                        onClick = {
+                            error = null
+                            loading = true
+                            scope.launch {
+                                try {
+                                    val resp = ExchangeApi.login(email.trim(), password)
+                                    // Save and notify
+                                    AuthManager.saveAuth(ctx, resp.email, resp.token)
+                                    onLoggedIn(resp.email, resp.token)
+                                } catch (t: Throwable) {
+                                    error = t.message ?: t.toString()
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) { Text("Login") }
+
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        enabled = !loading,
+                        onClick = {
+                            error = null
+                            loading = true
+                            scope.launch {
+                                try {
+                                    val resp = ExchangeApi.register(email.trim(), password)
+                                    AuthManager.saveAuth(ctx, resp.email, resp.token)
+                                    onLoggedIn(resp.email, resp.token)
+                                } catch (t: Throwable) {
+                                    error = t.message ?: t.toString()
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        }
+                    ) { Text("Register") }
+                }
+            }
+        }
+
+        Text(
+            "Dev default: test@example.com / password",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
