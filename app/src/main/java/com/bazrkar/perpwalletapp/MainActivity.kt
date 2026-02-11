@@ -5,25 +5,32 @@ package com.bazrkar.perpwalletapp
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +41,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -49,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -64,7 +75,7 @@ private val BitunixDarkScheme = darkColorScheme(
     surface = Color(0xFF101621),
     onSurface = Color(0xFFE6E8EE),
     onSurfaceVariant = Color(0xFF9AA4B2),
-    primary = Color(0xFF22C55E), // سبز شبیه Bitunix
+    primary = Color(0xFF22C55E), // Bitunix-like green
     onPrimary = Color(0xFF07120B),
     error = Color(0xFFF87171)
 )
@@ -93,10 +104,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppEntry() {
     val ctx = LocalContext.current
-
-    var authed by remember {
-        mutableStateOf(!AuthManager.getToken(ctx).isNullOrBlank())
-    }
+    var authed by remember { mutableStateOf(!AuthManager.getToken(ctx).isNullOrBlank()) }
 
     if (!authed) {
         LoginScreen(
@@ -192,6 +200,8 @@ private fun BitunixLikeRoot(onLogout: () -> Unit) {
     }
 }
 
+// ------------------------ helpers ------------------------
+
 private fun parseDecimalSafe(value: String?): BigDecimal {
     if (value.isNullOrBlank()) return BigDecimal.ZERO
     return try {
@@ -201,38 +211,167 @@ private fun parseDecimalSafe(value: String?): BigDecimal {
     }
 }
 
-private fun formatUsdt(value: BigDecimal): String {
-    // Bitunix-like: show 2 decimals
+private fun formatUsdt2(value: BigDecimal): String {
     val rounded = value.setScale(2, RoundingMode.DOWN)
     return "$" + rounded.toPlainString()
 }
+
+private fun formatQty(value: BigDecimal): String {
+    val scaled = value.setScale(8, RoundingMode.DOWN).stripTrailingZeros()
+    return scaled.toPlainString()
+}
+
+private fun buildPriceMap(markets: List<MarketDto>): Map<String, BigDecimal> {
+    val map = HashMap<String, BigDecimal>()
+    for (m in markets) {
+        map[m.symbol.uppercase(Locale.US)] = parseDecimalSafe(m.price)
+    }
+    return map
+}
+
+private fun estimateUsdtValue(
+    assetSymbol: String,
+    amount: BigDecimal,
+    priceMap: Map<String, BigDecimal>
+): BigDecimal {
+    val sym = assetSymbol.uppercase(Locale.US)
+    if (sym == "USDT") return amount
+    val pair = sym + "USDT"
+    val px = priceMap[pair] ?: BigDecimal.ZERO
+    return amount.multiply(px)
+}
+
+// ------------------------ UI blocks (Bitunix-like) ------------------------
+
+@Composable
+private fun TopValueCard(
+    title: String,
+    valueText: String,
+    pnlText: String,
+    onRefresh: (() -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = Color(0xFF101621),
+            contentColor = MaterialTheme.colorScheme.onSurface
+        )
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (onRefresh != null) {
+                    TextButton(onClick = onRefresh) {
+                        Text("Refresh", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            Text(
+                valueText,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Text(
+                pnlText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChangeChip(changePercent: Double) {
+    val positive = changePercent >= 0
+    val bg = if (positive) Color(0xFF123A22) else Color(0xFF3A1616)
+    val fg = if (positive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+
+    Box(
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            String.format(Locale.US, "%.2f%%", changePercent),
+            color = fg,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun QuickActionsRow(labels: List<String>) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items(labels) { label ->
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
+    }
+}
+
+// ------------------------ Screens ------------------------
 
 @Composable
 private fun HomeScreen() {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    var totalUsdt by remember { mutableStateOf<BigDecimal?>(null) }
     var meEmail by remember { mutableStateOf<String?>(null) }
+    var markets by remember { mutableStateOf<List<MarketDto>>(emptyList()) }
+    var balances by remember { mutableStateOf<List<BalanceDto>>(emptyList()) }
 
+    var totalUsdt by remember { mutableStateOf<BigDecimal?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(reloadKey) {
         loading = true
         try {
             val home = ExchangeApi.getHome()
-
-            // For now, mimic Bitunix total using USDT balance.
-            // Later: full valuation across assets using market prices.
-            val usdt = home.balances.firstOrNull { it.symbol.equals("USDT", ignoreCase = true) }
-            val usdtBal = parseDecimalSafe(usdt?.balance)
-
-            totalUsdt = usdtBal
             meEmail = home.me?.email
+            markets = home.markets
+            balances = home.balances
+
+            val priceMap = buildPriceMap(home.markets)
+            val total = home.balances.fold(BigDecimal.ZERO) { acc, b ->
+                acc + estimateUsdtValue(
+                    assetSymbol = b.symbol,
+                    amount = parseDecimalSafe(b.balance),
+                    priceMap = priceMap
+                )
+            }
+
+            totalUsdt = total
             error = null
         } catch (t: Throwable) {
             error = t.message ?: t.toString()
             totalUsdt = null
+            markets = emptyList()
+            balances = emptyList()
             meEmail = null
         } finally {
             loading = false
@@ -245,73 +384,43 @@ private fun HomeScreen() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "Home",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                meEmail?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
 
-            TextButton(onClick = { reloadKey++ }) {
-                Text("Refresh", color = MaterialTheme.colorScheme.primary)
-            }
-        }
-
-        if (loading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        error?.let { msg ->
-            Text("Error: $msg", color = MaterialTheme.colorScheme.error)
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = Color(0xFF101621),
-                contentColor = MaterialTheme.colorScheme.onSurface
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "Overview",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
             )
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            meEmail?.let {
                 Text(
-                    "Total Balance (USDT)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                val totalText = when {
-                    loading -> "Loading…"
-                    totalUsdt != null -> formatUsdt(totalUsdt!!)
-                    else -> "—"
-                }
-
-                Text(totalText, style = MaterialTheme.typography.headlineMedium)
-
-                Text(
-                    "Today's PnL: —",
-                    style = MaterialTheme.typography.bodyMedium,
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        error?.let { Text("Error: $it", color = MaterialTheme.colorScheme.error) }
+
+        val totalText = when {
+            loading -> "Loading…"
+            totalUsdt != null -> formatUsdt2(totalUsdt!!)
+            else -> "—"
+        }
+
+        TopValueCard(
+            title = "Total Assets (USDT)",
+            valueText = totalText,
+            pnlText = "Today's PnL: +$0.00 (0.00%)",
+            onRefresh = { reloadKey++ }
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 modifier = Modifier.weight(1f),
-                onClick = { /* later: navigate to Deposit/Assets */ },
+                onClick = { /* later */ },
+                shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -320,8 +429,52 @@ private fun HomeScreen() {
 
             OutlinedButton(
                 modifier = Modifier.weight(1f),
-                onClick = { /* later */ }
+                onClick = { /* later */ },
+                shape = RoundedCornerShape(999.dp)
             ) { Text("Tasks") }
+        }
+
+        Spacer(Modifier.height(2.dp))
+
+        Text(
+            "Hot Spot",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        if (!loading && error == null && markets.isEmpty()) {
+            Text("No markets yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(markets.take(10)) { m ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(m.symbol, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                "${m.base}/${m.quote}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(m.price, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                            ChangeChip(m.change24hDouble)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -331,7 +484,6 @@ private fun MarketsScreen() {
     var markets by remember { mutableStateOf<List<MarketDto>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-
     var reloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(reloadKey) {
@@ -357,36 +509,21 @@ private fun MarketsScreen() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "Markets",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Text("Markets", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
             TextButton(onClick = { reloadKey++ }) {
                 Text("Refresh", color = MaterialTheme.colorScheme.primary)
             }
         }
 
-        if (loading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        error?.let { msg ->
-            Text("Error: $msg", color = MaterialTheme.colorScheme.error)
-        }
-
-        if (!loading && error == null && markets.isEmpty()) {
-            Text("No markets yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        error?.let { Text("Error: $it", color = MaterialTheme.colorScheme.error) }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(markets) { m ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color(0xFF101621),
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    )
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
                 ) {
                     Row(
                         modifier = Modifier
@@ -396,24 +533,284 @@ private fun MarketsScreen() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text(m.symbol, style = MaterialTheme.typography.titleMedium)
+                            Text(m.symbol, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(
-                                "${m.base}/${m.quote}",
+                                "${m.vol24h ?: "0"} vol",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(m.price, style = MaterialTheme.typography.bodyMedium)
-                            val ch = m.change24hDouble
-                            Text(
-                                String.format(Locale.US, "%.2f%%", ch),
-                                color = if (ch >= 0)
-                                    MaterialTheme.colorScheme.primary
-                                else
-                                    MaterialTheme.colorScheme.error
-                            )
+                            Text(m.price, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                            ChangeChip(m.change24hDouble)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class AssetsTab { OVERVIEW, SPOT }
+
+@Composable
+private fun AssetsScreen(onLogout: () -> Unit) {
+    var tab by remember { mutableStateOf(AssetsTab.OVERVIEW) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Assets", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            OutlinedButton(
+                onClick = onLogout,
+                shape = RoundedCornerShape(999.dp)
+            ) { Text("Logout") }
+        }
+
+        TabRow(
+            selectedTabIndex = if (tab == AssetsTab.OVERVIEW) 0 else 1,
+            containerColor = Color(0xFF0F1520),
+            contentColor = MaterialTheme.colorScheme.primary
+        ) {
+            Tab(
+                selected = tab == AssetsTab.OVERVIEW,
+                onClick = { tab = AssetsTab.OVERVIEW },
+                text = { Text("Overview") }
+            )
+            Tab(
+                selected = tab == AssetsTab.SPOT,
+                onClick = { tab = AssetsTab.SPOT },
+                text = { Text("Spot") }
+            )
+        }
+
+        when (tab) {
+            AssetsTab.OVERVIEW -> AssetsOverviewPanel()
+            AssetsTab.SPOT -> SpotWalletPanel()
+        }
+    }
+}
+
+@Composable
+private fun AssetsOverviewPanel() {
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    var markets by remember { mutableStateOf<List<MarketDto>>(emptyList()) }
+    var balances by remember { mutableStateOf<List<BalanceDto>>(emptyList()) }
+    var totalUsdt by remember { mutableStateOf<BigDecimal?>(null) }
+
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reloadKey) {
+        loading = true
+        try {
+            val home = ExchangeApi.getHome()
+            markets = home.markets
+            balances = home.balances
+
+            val priceMap = buildPriceMap(home.markets)
+            val total = home.balances.fold(BigDecimal.ZERO) { acc, b ->
+                acc + estimateUsdtValue(b.symbol, parseDecimalSafe(b.balance), priceMap)
+            }
+            totalUsdt = total
+            error = null
+        } catch (t: Throwable) {
+            error = t.message ?: t.toString()
+            totalUsdt = null
+            markets = emptyList()
+            balances = emptyList()
+        } finally {
+            loading = false
+        }
+    }
+
+    if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    error?.let { Text("Error: $it", color = MaterialTheme.colorScheme.error) }
+
+    val totalText = when {
+        loading -> "Loading…"
+        totalUsdt != null -> formatUsdt2(totalUsdt!!)
+        else -> "—"
+    }
+
+    TopValueCard(
+        title = "Total Assets (USDT)",
+        valueText = totalText,
+        pnlText = "Today's PnL: +$0.00 (0.00%)",
+        onRefresh = { reloadKey++ }
+    )
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Assets", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+            Divider(color = Color(0xFF1B2433))
+
+            val priceMap = buildPriceMap(markets)
+            val spotUsdt = balances.fold(BigDecimal.ZERO) { acc, b ->
+                acc + estimateUsdtValue(b.symbol, parseDecimalSafe(b.balance), priceMap)
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Spot", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatUsdt2(spotUsdt), color = MaterialTheme.colorScheme.onSurface)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Futures", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$0.00", color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotWalletPanel() {
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    var markets by remember { mutableStateOf<List<MarketDto>>(emptyList()) }
+    var balances by remember { mutableStateOf<List<BalanceDto>>(emptyList()) }
+
+    var spotUsdt by remember { mutableStateOf<BigDecimal?>(null) }
+
+    var hideZero by remember { mutableStateOf(true) }
+    var query by remember { mutableStateOf("") }
+
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reloadKey) {
+        loading = true
+        try {
+            val home = ExchangeApi.getHome()
+            markets = home.markets
+            balances = home.balances
+
+            val priceMap = buildPriceMap(home.markets)
+            val total = home.balances.fold(BigDecimal.ZERO) { acc, b ->
+                acc + estimateUsdtValue(b.symbol, parseDecimalSafe(b.balance), priceMap)
+            }
+            spotUsdt = total
+            error = null
+        } catch (t: Throwable) {
+            error = t.message ?: t.toString()
+            markets = emptyList()
+            balances = emptyList()
+            spotUsdt = null
+        } finally {
+            loading = false
+        }
+    }
+
+    if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    error?.let { Text("Error: $it", color = MaterialTheme.colorScheme.error) }
+
+    val spotText = when {
+        loading -> "Loading…"
+        spotUsdt != null -> formatUsdt2(spotUsdt!!)
+        else -> "—"
+    }
+
+    TopValueCard(
+        title = "Spot Value (USDT)",
+        valueText = spotText,
+        pnlText = "Today's PnL: +$0.00 (0.00%)",
+        onRefresh = { reloadKey++ }
+    )
+
+    QuickActionsRow(labels = listOf("Deposit", "Withdraw", "Transfer", "Convert", "Auto-Invest"))
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    label = { Text("Search") }
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        "Hide 0",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Switch(checked = hideZero, onCheckedChange = { hideZero = it })
+                }
+            }
+        }
+    }
+
+    val priceMap = buildPriceMap(markets)
+
+    val filtered = balances
+        .map { b ->
+            val amount = parseDecimalSafe(b.balance)
+            val usdtValue = estimateUsdtValue(b.symbol, amount, priceMap)
+            Triple(b, amount, usdtValue)
+        }
+        .filter { (b, amount, _) ->
+            val okZero = if (hideZero) amount > BigDecimal.ZERO else true
+            val okQuery = query.isBlank() || b.symbol.contains(query.trim(), ignoreCase = true)
+            okZero && okQuery
+        }
+        .sortedByDescending { it.third }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(filtered) { (b, amount, usdtValue) ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(b.symbol, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            formatQty(amount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            "≈ ${formatUsdt2(usdtValue)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            formatQty(amount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -423,14 +820,13 @@ private fun MarketsScreen() {
 
 @Composable
 private fun FuturesScreen() {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(
+        Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Futures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
         Text(
-            "Futures",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            "بعداً Positions / PnL / Leverage مثل Bitunix اضافه می‌شود.",
+            "فاز بعدی: Positions / PnL / Leverage دقیقاً مثل Bitunix (با API های futures).",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -438,51 +834,20 @@ private fun FuturesScreen() {
 
 @Composable
 private fun TradeScreen() {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text(
-            "Trade",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            "بعداً OrderBook + Buy/Sell panel مثل Bitunix اضافه می‌شود.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun AssetsScreen(onLogout: () -> Unit) {
     Column(
-        Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Text("Trade", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
         Text(
-            "Assets",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            "بعداً Balances + Deposit/Withdraw history مثل Bitunix اضافه می‌شود.",
+            "فاز بعدی: OrderBook + Buy/Sell panel دقیقاً مثل Bitunix (با API های spot).",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-
-        OutlinedButton(
-            onClick = onLogout,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Logout")
-        }
     }
 }
 
 /**
- * Minimal Auth UI (fast, low-risk):
- * - Login/Register
- * - Saves token using AuthManager
- * - Sets ExchangeApi.authToken
+ * Minimal Auth UI
  */
 @Composable
 private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
@@ -513,6 +878,7 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
 
         Card(
             modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
                 containerColor = Color(0xFF101621),
                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -528,7 +894,7 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Email") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next
                     )
@@ -541,7 +907,7 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                     label = { Text("Password") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Done
                     )
@@ -555,7 +921,7 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                     Text("Error: $it", color = MaterialTheme.colorScheme.error)
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         modifier = Modifier.weight(1f),
                         enabled = !loading,
@@ -565,7 +931,6 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                             scope.launch {
                                 try {
                                     val resp = ExchangeApi.login(email.trim(), password)
-                                    // Save and notify
                                     AuthManager.saveAuth(ctx, resp.email, resp.token)
                                     onLoggedIn(resp.email, resp.token)
                                 } catch (t: Throwable) {
@@ -575,6 +940,7 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                                 }
                             }
                         },
+                        shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -598,7 +964,8 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                                     loading = false
                                 }
                             }
-                        }
+                        },
+                        shape = RoundedCornerShape(999.dp)
                     ) { Text("Register") }
                 }
             }

@@ -81,6 +81,19 @@ data class HomeDataDto(
     val balances: List<BalanceDto> = emptyList()
 )
 
+data class WalletEntryDto(
+    val id: Long? = null,
+    val type: String? = null,       // deposit | withdraw | trade | ...
+    val asset: String? = null,      // e.g. USDT
+    val amount: String? = null,
+    val created_at: String? = null,
+    val meta: Any? = null
+)
+
+data class WalletEntriesDataDto(
+    val entries: List<WalletEntryDto> = emptyList()
+)
+
 data class SupportThreadDto(
     val id: Long,
     val status: String,
@@ -105,13 +118,17 @@ object ExchangeApi {
     private val mapper = jacksonObjectMapper()
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
+    // ✅ Emulator -> host machine
     private const val BASE_URL_EMULATOR = "http://10.0.2.2:18080"
+
+    // ✅ Real device -> adb reverse (requires: adb reverse tcp:18080 tcp:18080)
     private const val BASE_URL_DEVICE_ADB_REVERSE = "http://127.0.0.1:18080"
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true) // ✅ helps flaky networks / port-forward reconnects
         .build()
 
     @Volatile
@@ -120,6 +137,10 @@ object ExchangeApi {
     @Volatile
     private var baseUrlOverride: String? = null
 
+    /**
+     * اگر خواستی از UI یا تنظیمات، URL رو دستی set کنی.
+     * مثال: setBaseUrlOverride("http://192.168.1.10:18080")
+     */
     fun setBaseUrlOverride(url: String?) {
         baseUrlOverride = url?.trim()?.trimEnd('/')
     }
@@ -144,18 +165,24 @@ object ExchangeApi {
 
     private fun baseUrl(): String {
         val override = baseUrlOverride
-        if (!override.isNullOrBlank()) return override
-        return if (isProbablyEmulator()) BASE_URL_EMULATOR else BASE_URL_DEVICE_ADB_REVERSE
+        val url = if (!override.isNullOrBlank()) {
+            override
+        } else {
+            if (isProbablyEmulator()) BASE_URL_EMULATOR else BASE_URL_DEVICE_ADB_REVERSE
+        }
+        return url.trim().trimEnd('/')
     }
 
-    private suspend fun postJson(endpoint: String, bodyMap: Map<String, Any?>): String =
+    // ------------------------ low-level helpers ------------------------
+
+    private suspend fun postJson(path: String, bodyMap: Map<String, Any?>): String =
         withContext(Dispatchers.IO) {
 
             val jsonBody = mapper.writeValueAsString(bodyMap)
             val body = jsonBody.toRequestBody(JSON)
 
             val request = Request.Builder()
-                .url(endpoint)
+                .url("${baseUrl()}$path")
                 .post(body)
                 .addHeader("Accept", "application/json")
                 .addHeader("Content-Type", "application/json")
@@ -164,14 +191,43 @@ object ExchangeApi {
 
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string()
-                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
+                if (!resp.isSuccessful) {
+                    // ✅ show better error text
+                    throw IOException("HTTP ${resp.code} ${resp.message}: ${bodyStr ?: ""}".trim())
+                }
                 bodyStr ?: throw IOException("Empty body")
             }
         }
 
+    private suspend fun getJson(path: String, withAuth: Boolean): String =
+        withContext(Dispatchers.IO) {
+            val builder = Request.Builder()
+                .url("${baseUrl()}$path")
+                .get()
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", deviceName())
+
+            if (withAuth) {
+                val token = authToken ?: throw IOException("Not logged in")
+                builder.addHeader("Authorization", bearerHeader(token))
+            }
+
+            val request = builder.build()
+
+            client.newCall(request).execute().use { resp ->
+                val bodyStr = resp.body?.string()
+                if (!resp.isSuccessful) {
+                    throw IOException("HTTP ${resp.code} ${resp.message}: ${bodyStr ?: ""}".trim())
+                }
+                bodyStr ?: throw IOException("Empty body")
+            }
+        }
+
+    // ------------------------ auth ------------------------
+
     suspend fun login(email: String, password: String): AuthResponseDto {
         val bodyStr = postJson(
-            endpoint = "${baseUrl()}/api/auth/login",
+            path = "/api/auth/login",
             bodyMap = mapOf(
                 "email" to email,
                 "password" to password,
@@ -190,7 +246,7 @@ object ExchangeApi {
         val name = email.substringBefore("@").ifBlank { "user" }
 
         val bodyStr = postJson(
-            endpoint = "${baseUrl()}/api/auth/register",
+            path = "/api/auth/register",
             bodyMap = mapOf(
                 "name" to name,
                 "email" to email,
@@ -206,94 +262,78 @@ object ExchangeApi {
         return AuthResponseDto(token = env.data.token, email = env.data.user.email)
     }
 
-    suspend fun getMarkets(): List<MarketDto> = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("${baseUrl()}/api/markets")
-            .get()
-            .addHeader("Accept", "application/json")
-            .addHeader("User-Agent", deviceName())
-            .build()
+    // ------------------------ public ------------------------
 
-        client.newCall(request).execute().use { resp ->
-            val bodyStr = resp.body?.string()
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
-            mapper.readValue<List<MarketDto>>(bodyStr ?: "[]")
-        }
+    suspend fun getMarkets(): List<MarketDto> {
+        val bodyStr = getJson(path = "/api/markets", withAuth = false)
+        return mapper.readValue(bodyStr)
     }
 
-    suspend fun getHome(): HomeDataDto = withContext(Dispatchers.IO) {
+    /**
+     * اگر توکن داشته باشیم، me + balances هم میاد.
+     */
+    suspend fun getHome(): HomeDataDto {
         val token = authToken
-
-        val builder = Request.Builder()
-            .url("${baseUrl()}/api/home")
-            .get()
-            .addHeader("Accept", "application/json")
-            .addHeader("User-Agent", deviceName())
-
-        if (!token.isNullOrBlank()) {
-            builder.addHeader("Authorization", bearerHeader(token))
+        val bodyStr = if (!token.isNullOrBlank()) {
+            // with auth header
+            getJson(path = "/api/home", withAuth = true)
+        } else {
+            // public home (markets only)
+            getJson(path = "/api/home", withAuth = false)
         }
 
-        val request = builder.build()
-
-        client.newCall(request).execute().use { resp ->
-            val bodyStr = resp.body?.string()
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
-
-            val env = mapper.readValue<ApiEnvelopeDto<HomeDataDto>>(bodyStr ?: "{}")
-            if (!env.success || env.data == null) {
-                throw IOException(env.error?.message ?: "Failed to load home")
-            }
-            env.data
+        val env = mapper.readValue<ApiEnvelopeDto<HomeDataDto>>(bodyStr)
+        if (!env.success || env.data == null) {
+            throw IOException(env.error?.message ?: "Failed to load home")
         }
+        return env.data
     }
 
-    suspend fun getBalances(): List<BalanceDto> = withContext(Dispatchers.IO) {
-        val token = authToken ?: throw IOException("Not logged in")
+    // ------------------------ wallet ------------------------
 
-        val request = Request.Builder()
-            .url("${baseUrl()}/api/wallet/balances")
-            .get()
-            .addHeader("Authorization", bearerHeader(token))
-            .addHeader("Accept", "application/json")
-            .addHeader("User-Agent", deviceName())
-            .build()
-
-        client.newCall(request).execute().use { resp ->
-            val bodyStr = resp.body?.string()
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $bodyStr")
-
-            val env = mapper.readValue<ApiEnvelopeDto<BalancesDataDto>>(bodyStr ?: "{}")
-            if (!env.success || env.data == null) {
-                throw IOException(env.error?.message ?: "Failed to load balances")
-            }
-            env.data.balances
+    suspend fun getBalances(): List<BalanceDto> {
+        val bodyStr = getJson(path = "/api/wallet/balances", withAuth = true)
+        val env = mapper.readValue<ApiEnvelopeDto<BalancesDataDto>>(bodyStr)
+        if (!env.success || env.data == null) {
+            throw IOException(env.error?.message ?: "Failed to load balances")
         }
+        return env.data.balances
     }
+
+    suspend fun getWalletEntries(): List<WalletEntryDto> {
+        val bodyStr = getJson(path = "/api/wallet/entries", withAuth = true)
+        val env = mapper.readValue<ApiEnvelopeDto<WalletEntriesDataDto>>(bodyStr)
+        if (!env.success || env.data == null) {
+            throw IOException(env.error?.message ?: "Failed to load wallet entries")
+        }
+        return env.data.entries
+    }
+
+    // ------------------------ support ------------------------
 
     suspend fun createSupportThread(
         subject: String? = null,
         channel: String = "app"
-    ): SupportThreadDto = withContext(Dispatchers.IO) {
+    ): SupportThreadDto {
         val bodyStr = postJson(
-            endpoint = "${baseUrl()}/api/v1/support/threads",
+            path = "/api/v1/support/threads",
             bodyMap = mapOf(
                 "subject" to subject,
                 "channel" to channel,
                 "language" to "fa"
             )
         )
-        mapper.readValue<SupportThreadDto>(bodyStr)
+        return mapper.readValue(bodyStr)
     }
 
     suspend fun sendSupportMessage(
         threadId: Long,
         message: String
-    ): SupportReplyDto = withContext(Dispatchers.IO) {
+    ): SupportReplyDto {
         val bodyStr = postJson(
-            endpoint = "${baseUrl()}/api/v1/support/threads/$threadId/messages",
+            path = "/api/v1/support/threads/$threadId/messages",
             bodyMap = mapOf("message" to message)
         )
-        mapper.readValue<SupportReplyDto>(bodyStr)
+        return mapper.readValue(bodyStr)
     }
 }
