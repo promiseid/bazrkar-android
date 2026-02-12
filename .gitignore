@@ -23,3 +23,7 @@ Thumbs.db
 # Local backups
 *.bak
 
+
+# local upgrade / temp backups
+_upgrade_backup/
+app/src/main/java/com/bazrkar/perpwalletapp/*.bak*

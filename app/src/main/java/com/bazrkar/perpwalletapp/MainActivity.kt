@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +16,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -30,7 +33,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -241,6 +245,17 @@ private fun estimateUsdtValue(
     return amount.multiply(px)
 }
 
+private fun formatSignedAmount(amount: BigDecimal): String {
+    return if (amount.signum() >= 0) "+${amount.toPlainString()}" else amount.toPlainString()
+}
+
+private fun maskAddressLike(value: String?): String? {
+    if (value.isNullOrBlank()) return null
+    val s = value.trim()
+    if (s.length <= 10) return s
+    return s.take(3) + "***" + s.takeLast(4)
+}
+
 // ------------------------ UI blocks (Bitunix-like) ------------------------
 
 @Composable
@@ -248,6 +263,8 @@ private fun TopValueCard(
     title: String,
     valueText: String,
     pnlText: String,
+    showValue: Boolean,
+    onToggleShow: () -> Unit,
     onRefresh: (() -> Unit)? = null
 ) {
     Card(
@@ -269,15 +286,27 @@ private fun TopValueCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (onRefresh != null) {
-                    TextButton(onClick = onRefresh) {
-                        Text("Refresh", color = MaterialTheme.colorScheme.primary)
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (showValue) Icons.Filled.Info else Icons.Filled.Info,
+                        contentDescription = "Toggle",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable { onToggleShow() }
+                    )
+                    if (onRefresh != null) {
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = onRefresh) {
+                            Text("Refresh", color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
 
             Text(
-                valueText,
+                if (showValue) valueText else "••••",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -315,21 +344,52 @@ private fun ChangeChip(changePercent: Double) {
 private fun QuickActionsRow(labels: List<String>) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(labels) { label ->
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
-            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF101621))
+                        .clickable { /* later */ },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(label, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        label.take(1),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    left: String,
+    right: String? = null,
+    onRightClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(left, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        if (right != null) {
+            Text(
+                right,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.clickable(enabled = onRightClick != null) {
+                    onRightClick?.invoke()
+                }
+            )
         }
     }
 }
@@ -409,10 +469,14 @@ private fun HomeScreen() {
             else -> "—"
         }
 
+        var showValue by remember { mutableStateOf(true) }
+
         TopValueCard(
             title = "Total Assets (USDT)",
             valueText = totalText,
             pnlText = "Today's PnL: +$0.00 (0.00%)",
+            showValue = showValue,
+            onToggleShow = { showValue = !showValue },
             onRefresh = { reloadKey++ }
         )
 
@@ -552,6 +616,7 @@ private fun MarketsScreen() {
 }
 
 private enum class AssetsTab { OVERVIEW, SPOT }
+private enum class SpotListTab { CRYPTO, FIAT }
 
 @Composable
 private fun AssetsScreen(onLogout: () -> Unit) {
@@ -609,6 +674,7 @@ private fun AssetsOverviewPanel() {
     var totalUsdt by remember { mutableStateOf<BigDecimal?>(null) }
 
     var reloadKey by remember { mutableIntStateOf(0) }
+    var showValue by remember { mutableStateOf(true) }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -646,6 +712,8 @@ private fun AssetsOverviewPanel() {
         title = "Total Assets (USDT)",
         valueText = totalText,
         pnlText = "Today's PnL: +$0.00 (0.00%)",
+        showValue = showValue,
+        onToggleShow = { showValue = !showValue },
         onRefresh = { reloadKey++ }
     )
 
@@ -656,7 +724,7 @@ private fun AssetsOverviewPanel() {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Assets", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-            Divider(color = Color(0xFF1B2433))
+            HorizontalDivider(color = Color(0xFF1B2433))
 
             val priceMap = buildPriceMap(markets)
             val spotUsdt = balances.fold(BigDecimal.ZERO) { acc, b ->
@@ -682,13 +750,18 @@ private fun SpotWalletPanel() {
 
     var markets by remember { mutableStateOf<List<MarketDto>>(emptyList()) }
     var balances by remember { mutableStateOf<List<BalanceDto>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<WalletEntryDto>>(emptyList()) }
 
     var spotUsdt by remember { mutableStateOf<BigDecimal?>(null) }
 
     var hideZero by remember { mutableStateOf(true) }
+    var queryOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
 
+    var listTab by remember { mutableStateOf(SpotListTab.CRYPTO) }
+
     var reloadKey by remember { mutableIntStateOf(0) }
+    var showValue by remember { mutableStateOf(true) }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -696,6 +769,12 @@ private fun SpotWalletPanel() {
             val home = ExchangeApi.getHome()
             markets = home.markets
             balances = home.balances
+
+            entries = try {
+                ExchangeApi.getWalletEntries()
+            } catch (_: Throwable) {
+                emptyList()
+            }
 
             val priceMap = buildPriceMap(home.markets)
             val total = home.balances.fold(BigDecimal.ZERO) { acc, b ->
@@ -707,6 +786,7 @@ private fun SpotWalletPanel() {
             error = t.message ?: t.toString()
             markets = emptyList()
             balances = emptyList()
+            entries = emptyList()
             spotUsdt = null
         } finally {
             loading = false
@@ -726,10 +806,12 @@ private fun SpotWalletPanel() {
         title = "Spot Value (USDT)",
         valueText = spotText,
         pnlText = "Today's PnL: +$0.00 (0.00%)",
+        showValue = showValue,
+        onToggleShow = { showValue = !showValue },
         onRefresh = { reloadKey++ }
     )
 
-    QuickActionsRow(labels = listOf("Deposit", "Withdraw", "Transfer", "Convert", "Auto-Invest"))
+    QuickActionsRow(labels = listOf("Deposit", "Withdraw", "Transfer", "Convert", "Auto"))
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -737,34 +819,68 @@ private fun SpotWalletPanel() {
         colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    label = { Text("Search") }
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(horizontalAlignment = Alignment.End) {
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Hide 0",
+                        "Hide 0 balance assets",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Spacer(Modifier.width(10.dp))
                     Switch(checked = hideZero, onCheckedChange = { hideZero = it })
                 }
+
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = "Search",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clickable { queryOpen = !queryOpen }
+                )
+            }
+
+            if (queryOpen) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Search asset") }
+                )
             }
         }
     }
 
+    TabRow(
+        selectedTabIndex = if (listTab == SpotListTab.CRYPTO) 0 else 1,
+        containerColor = Color(0xFF0F1520),
+        contentColor = MaterialTheme.colorScheme.primary
+    ) {
+        Tab(
+            selected = listTab == SpotListTab.CRYPTO,
+            onClick = { listTab = SpotListTab.CRYPTO },
+            text = { Text("Crypto") }
+        )
+        Tab(
+            selected = listTab == SpotListTab.FIAT,
+            onClick = { listTab = SpotListTab.FIAT },
+            text = { Text("Fiat") }
+        )
+    }
+
     val priceMap = buildPriceMap(markets)
 
-    val filtered = balances
+    val cryptoOnly = balances
+        .filter { it.symbol.uppercase(Locale.US) != "IRR" && it.symbol.uppercase(Locale.US) != "USD" }
+
+    val filtered = cryptoOnly
         .map { b ->
             val amount = parseDecimalSafe(b.balance)
             val usdtValue = estimateUsdtValue(b.symbol, amount, priceMap)
@@ -777,41 +893,149 @@ private fun SpotWalletPanel() {
         }
         .sortedByDescending { it.third }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(filtered) { (b, amount, usdtValue) ->
+    when (listTab) {
+        SpotListTab.CRYPTO -> {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(b.symbol, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            formatQty(amount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeader(left = "Assets", right = "Tiny Swap")
+                    HorizontalDivider(color = Color(0xFF1B2433))
+                    if (filtered.isEmpty()) {
+                        Text("No assets", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Column(horizontalAlignment = Alignment.End) {
+                }
+            }
+
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filtered) { (b, amount, usdtValue) ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF0F1520)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        b.symbol.take(1).uppercase(),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        b.symbol,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        formatQty(amount),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    if (showValue) "≈ ${formatUsdt2(usdtValue)}" else "≈ ••••",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    if (showValue) formatQty(amount) else "••••",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SpotListTab.FIAT -> {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Fiat (coming soon)", color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        "مثل Bitunix فعلاً خالی می‌مونه تا فیات را اضافه کنیم.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    if (entries.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader(left = "Recent", right = "View all")
+                HorizontalDivider(color = Color(0xFF1B2433))
+
+                val recent = entries.take(3)
+                recent.forEachIndexed { idx, e ->
+                    val asset = (e.asset ?: "—").uppercase(Locale.US)
+                    val amount = parseDecimalSafe(e.amount)
+                    val signed = formatSignedAmount(amount)
+                    val type = e.type ?: "entry"
+                    val time = e.created_at ?: ""
+                    val metaText = when (val m = e.meta) {
+                        is String -> maskAddressLike(m)
+                        else -> null
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                metaText ?: type,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                time,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         Text(
-                            "≈ ${formatUsdt2(usdtValue)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            "$signed $asset",
+                            color = if (amount.signum() >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            formatQty(amount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
+
+                    if (idx != recent.lastIndex) HorizontalDivider(color = Color(0xFF1B2433))
                 }
             }
         }
@@ -821,7 +1045,9 @@ private fun SpotWalletPanel() {
 @Composable
 private fun FuturesScreen() {
     Column(
-        Modifier.fillMaxSize().padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Futures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -835,7 +1061,9 @@ private fun FuturesScreen() {
 @Composable
 private fun TradeScreen() {
     Column(
-        Modifier.fillMaxSize().padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Trade", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -977,3 +1205,6 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
         )
     }
 }
+
+
+
