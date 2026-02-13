@@ -26,7 +26,9 @@ data class ApiEnvelopeDto<T>(
     val error: ApiErrorDto? = null
 )
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class MarketDto(
+    val id: Long? = null, // ✅ NEW: required for placing orders
     val symbol: String,
     val base: String,
     val quote: String,
@@ -37,6 +39,7 @@ data class MarketDto(
     val change24hDouble: Double get() = change24h.toDoubleOrNull() ?: 0.0
 }
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class BalanceDto(
     val asset_id: Long? = null,
     val symbol: String,
@@ -75,12 +78,14 @@ data class AuthResponseDto(
  *   balances:[...]?     // only when Authorization Bearer token is provided
  * }
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class HomeDataDto(
     val markets: List<MarketDto> = emptyList(),
     val me: UserDto? = null,
     val balances: List<BalanceDto> = emptyList()
 )
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class WalletEntryDto(
     val id: Long? = null,
     val type: String? = null,       // deposit | withdraw | trade | ...
@@ -113,6 +118,36 @@ data class SupportReplyDto(
     val ai_message: SupportMessageDto
 )
 
+// ------------------------ Orders DTOs ------------------------
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class OrderDto(
+    val id: Long? = null,
+    val user_id: Long? = null,
+    val market_id: Long? = null,
+    val side: String? = null,     // buy | sell
+    val type: String? = null,     // limit | market
+    val price: String? = null,
+    val amount: String? = null,
+    val quote_amount: String? = null,
+    val status: String? = null,   // open | filled | canceled | ...
+    val filled: String? = null,
+    val created_at: String? = null,
+    val updated_at: String? = null,
+    val meta: Any? = null
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class PaginatorDto<T>(
+    val data: List<T> = emptyList()
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class OrderActionResultDto(
+    val duplicate: Boolean? = null,
+    val order: OrderDto? = null
+)
+
 object ExchangeApi {
 
     private val mapper = jacksonObjectMapper()
@@ -128,7 +163,7 @@ object ExchangeApi {
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true) // ✅ helps flaky networks / port-forward reconnects
+        .retryOnConnectionFailure(true)
         .build()
 
     @Volatile
@@ -175,32 +210,41 @@ object ExchangeApi {
 
     // ------------------------ low-level helpers ------------------------
 
-    private suspend fun postJson(path: String, bodyMap: Map<String, Any?>): String =
-        withContext(Dispatchers.IO) {
+    private suspend fun postJson(
+        path: String,
+        bodyMap: Map<String, Any?>,
+        withAuth: Boolean = false
+    ): String = withContext(Dispatchers.IO) {
 
-            val jsonBody = mapper.writeValueAsString(bodyMap)
-            val body = jsonBody.toRequestBody(JSON)
+        val jsonBody = mapper.writeValueAsString(bodyMap)
+        val body = jsonBody.toRequestBody(JSON)
 
-            val request = Request.Builder()
-                .url("${baseUrl()}$path")
-                .post(body)
-                .addHeader("Accept", "application/json")
-                .addHeader("Content-Type", "application/json")
-                .addHeader("User-Agent", deviceName())
-                .build()
+        val builder = Request.Builder()
+            .url("${baseUrl()}$path")
+            .post(body)
+            .addHeader("Accept", "application/json")
+            .addHeader("Content-Type", "application/json")
+            .addHeader("User-Agent", deviceName())
 
-            client.newCall(request).execute().use { resp ->
-                val bodyStr = resp.body?.string()
-                if (!resp.isSuccessful) {
-                    // ✅ show better error text
-                    throw IOException("HTTP ${resp.code} ${resp.message}: ${bodyStr ?: ""}".trim())
-                }
-                bodyStr ?: throw IOException("Empty body")
-            }
+        if (withAuth) {
+            val token = authToken ?: throw IOException("Not logged in")
+            builder.addHeader("Authorization", bearerHeader(token))
         }
+
+        val request = builder.build()
+
+        client.newCall(request).execute().use { resp ->
+            val bodyStr = resp.body?.string()
+            if (!resp.isSuccessful) {
+                throw IOException("HTTP ${resp.code} ${resp.message}: ${bodyStr ?: ""}".trim())
+            }
+            bodyStr ?: throw IOException("Empty body")
+        }
+    }
 
     private suspend fun getJson(path: String, withAuth: Boolean): String =
         withContext(Dispatchers.IO) {
+
             val builder = Request.Builder()
                 .url("${baseUrl()}$path")
                 .get()
@@ -232,7 +276,8 @@ object ExchangeApi {
                 "email" to email,
                 "password" to password,
                 "device_name" to deviceName()
-            )
+            ),
+            withAuth = false
         )
 
         val env = mapper.readValue<ApiEnvelopeDto<AuthDataDto>>(bodyStr)
@@ -252,7 +297,8 @@ object ExchangeApi {
                 "email" to email,
                 "password" to password,
                 "device_name" to deviceName()
-            )
+            ),
+            withAuth = false
         )
 
         val env = mapper.readValue<ApiEnvelopeDto<AuthDataDto>>(bodyStr)
@@ -266,7 +312,7 @@ object ExchangeApi {
 
     suspend fun getMarkets(): List<MarketDto> {
         val bodyStr = getJson(path = "/api/markets", withAuth = false)
-        return mapper.readValue(bodyStr)
+        return mapper.readValue<List<MarketDto>>(bodyStr)
     }
 
     /**
@@ -275,10 +321,8 @@ object ExchangeApi {
     suspend fun getHome(): HomeDataDto {
         val token = authToken
         val bodyStr = if (!token.isNullOrBlank()) {
-            // with auth header
             getJson(path = "/api/home", withAuth = true)
         } else {
-            // public home (markets only)
             getJson(path = "/api/home", withAuth = false)
         }
 
@@ -309,6 +353,107 @@ object ExchangeApi {
         return env.data.entries
     }
 
+    // ------------------------ orders (spot) ------------------------
+
+    suspend fun getOpenOrders(
+        marketId: Long? = null,
+        perPage: Int = 20
+    ): List<OrderDto> {
+        val q = buildString {
+            append("/api/orders?status=open")
+            if (marketId != null) append("&market_id=").append(marketId)
+            append("&per_page=").append(perPage.coerceIn(1, 100))
+        }
+
+        val bodyStr = getJson(path = q, withAuth = true)
+        val env = mapper.readValue<ApiEnvelopeDto<PaginatorDto<OrderDto>>>(bodyStr)
+        if (!env.success || env.data == null) throw IOException(env.error?.message ?: "Failed to load orders")
+        return env.data.data
+    }
+
+    suspend fun placeLimitOrder(
+        marketId: Long,
+        side: String, // buy | sell
+        amount: String,
+        price: String,
+        clientOrderId: String? = null,
+        idempotencyKey: String? = null
+    ): OrderActionResultDto {
+        val bodyStr = postJson(
+            path = "/api/orders",
+            bodyMap = mapOf(
+                "market_id" to marketId,
+                "side" to side,
+                "type" to "limit",
+                "amount" to amount,
+                "price" to price,
+                "client_order_id" to clientOrderId,
+                "idempotency_key" to idempotencyKey
+            ),
+            withAuth = true
+        )
+        val env = mapper.readValue<ApiEnvelopeDto<OrderActionResultDto>>(bodyStr)
+        if (!env.success || env.data == null) throw IOException(env.error?.message ?: "Place order failed")
+        return env.data
+    }
+
+    suspend fun placeMarketBuy(
+        marketId: Long,
+        quoteAmount: String, // required for market buy
+        clientOrderId: String? = null,
+        idempotencyKey: String? = null
+    ): OrderActionResultDto {
+        val bodyStr = postJson(
+            path = "/api/orders",
+            bodyMap = mapOf(
+                "market_id" to marketId,
+                "side" to "buy",
+                "type" to "market",
+                "quote_amount" to quoteAmount,
+                "client_order_id" to clientOrderId,
+                "idempotency_key" to idempotencyKey
+            ),
+            withAuth = true
+        )
+        val env = mapper.readValue<ApiEnvelopeDto<OrderActionResultDto>>(bodyStr)
+        if (!env.success || env.data == null) throw IOException(env.error?.message ?: "Place market buy failed")
+        return env.data
+    }
+
+    suspend fun placeMarketSell(
+        marketId: Long,
+        amount: String, // required for market sell
+        clientOrderId: String? = null,
+        idempotencyKey: String? = null
+    ): OrderActionResultDto {
+        val bodyStr = postJson(
+            path = "/api/orders",
+            bodyMap = mapOf(
+                "market_id" to marketId,
+                "side" to "sell",
+                "type" to "market",
+                "amount" to amount,
+                "client_order_id" to clientOrderId,
+                "idempotency_key" to idempotencyKey
+            ),
+            withAuth = true
+        )
+        val env = mapper.readValue<ApiEnvelopeDto<OrderActionResultDto>>(bodyStr)
+        if (!env.success || env.data == null) throw IOException(env.error?.message ?: "Place market sell failed")
+        return env.data
+    }
+
+    suspend fun cancelOrder(orderId: Long): OrderActionResultDto {
+        val bodyStr = postJson(
+            path = "/api/orders/$orderId/cancel",
+            bodyMap = emptyMap(),
+            withAuth = true
+        )
+        val env = mapper.readValue<ApiEnvelopeDto<OrderActionResultDto>>(bodyStr)
+        if (!env.success || env.data == null) throw IOException(env.error?.message ?: "Cancel failed")
+        return env.data
+    }
+
     // ------------------------ support ------------------------
 
     suspend fun createSupportThread(
@@ -321,9 +466,10 @@ object ExchangeApi {
                 "subject" to subject,
                 "channel" to channel,
                 "language" to "fa"
-            )
+            ),
+            withAuth = false
         )
-        return mapper.readValue(bodyStr)
+        return mapper.readValue<SupportThreadDto>(bodyStr)
     }
 
     suspend fun sendSupportMessage(
@@ -332,8 +478,9 @@ object ExchangeApi {
     ): SupportReplyDto {
         val bodyStr = postJson(
             path = "/api/v1/support/threads/$threadId/messages",
-            bodyMap = mapOf("message" to message)
+            bodyMap = mapOf("message" to message),
+            withAuth = false
         )
-        return mapper.readValue(bodyStr)
+        return mapper.readValue<SupportReplyDto>(bodyStr)
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +34,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -43,6 +46,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -72,6 +76,7 @@ import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import kotlin.math.absoluteValue
 
 // ---------- Bitunix-like Dark Theme (local, no Gradle changes) ----------
 private val BitunixDarkScheme = darkColorScheme(
@@ -256,6 +261,20 @@ private fun maskAddressLike(value: String?): String? {
     return s.take(3) + "***" + s.takeLast(4)
 }
 
+private fun parseSymbolParts(symbol: String): Pair<String, String> {
+    val s = symbol.trim()
+    return if (s.contains("/")) {
+        val p = s.split("/")
+        (p.getOrNull(0) ?: s).uppercase(Locale.US) to (p.getOrNull(1) ?: "USDT").uppercase(Locale.US)
+    } else {
+        if (s.uppercase(Locale.US).endsWith("USDT") && s.length > 4) {
+            s.dropLast(4).uppercase(Locale.US) to "USDT"
+        } else {
+            s.uppercase(Locale.US) to "USDT"
+        }
+    }
+}
+
 // ------------------------ UI blocks (Bitunix-like) ------------------------
 
 @Composable
@@ -288,8 +307,9 @@ private fun TopValueCard(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // ✅ سازگار با پروژه شما (بدون نیاز به Visibility icons)
                     Icon(
-                        imageVector = if (showValue) Icons.Filled.Info else Icons.Filled.Info,
+                        imageVector = Icons.Filled.Info,
                         contentDescription = "Toggle",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -1042,6 +1062,596 @@ private fun SpotWalletPanel() {
     }
 }
 
+// ------------------------ Trade (Spot like Bitunix) ------------------------
+
+private enum class TradeSide { BUY, SELL }
+private enum class TradeType { LIMIT, MARKET }
+
+private data class BookRow(
+    val price: BigDecimal,
+    val qty: BigDecimal,
+    val isAsk: Boolean
+)
+
+private fun seededFloat(seed: Int): Double {
+    val x = (seed * 1103515245 + 12345)
+    val v = (x ushr 16) and 0x7FFF
+    return v / 32767.0
+}
+
+private fun generatePseudoOrderBook(symbol: String, mid: BigDecimal): List<BookRow> {
+    val (base, _) = parseSymbolParts(symbol)
+    val midD = mid.toDouble().takeIf { it > 0 } ?: 1.0
+    val step = (midD * 0.00015).coerceAtLeast(0.01)
+    val levels = 12
+
+    val sHash = symbol.hashCode().absoluteValue + base.hashCode().absoluteValue
+    val asks = (1..levels).map { i ->
+        val px = midD + step * i
+        val r = seededFloat(sHash + i * 19)
+        val q = (r * 0.8 + 0.05)
+        BookRow(
+            price = BigDecimal(px).setScale(2, RoundingMode.DOWN),
+            qty = BigDecimal(q).setScale(5, RoundingMode.DOWN),
+            isAsk = true
+        )
+    }.reversed()
+
+    val bids = (1..levels).map { i ->
+        val px = midD - step * i
+        val r = seededFloat(sHash + i * 23)
+        val q = (r * 0.8 + 0.05)
+        BookRow(
+            price = BigDecimal(px).setScale(2, RoundingMode.DOWN),
+            qty = BigDecimal(q).setScale(5, RoundingMode.DOWN),
+            isAsk = false
+        )
+    }
+
+    return asks + bids
+}
+
+@Composable
+private fun TradeScreen() {
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    var markets by remember { mutableStateOf<List<MarketDto>>(emptyList()) }
+    var balances by remember { mutableStateOf<List<BalanceDto>>(emptyList()) }
+
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    var selectedSymbol by remember { mutableStateOf("BTCUSDT") }
+    var symbolMenuOpen by remember { mutableStateOf(false) }
+
+    var side by remember { mutableStateOf(TradeSide.BUY) }
+    var type by remember { mutableStateOf(TradeType.LIMIT) }
+
+    var limitPriceText by remember { mutableStateOf("") }
+    var amountText by remember { mutableStateOf("") }
+    var usePercent by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(reloadKey) {
+        loading = true
+        try {
+            val home = ExchangeApi.getHome()
+            markets = home.markets
+            balances = home.balances
+
+            if (markets.isNotEmpty()) {
+                val normalized = selectedSymbol.uppercase(Locale.US)
+                val exists = markets.any { it.symbol.uppercase(Locale.US) == normalized }
+                if (!exists) selectedSymbol = markets.first().symbol.uppercase(Locale.US)
+            }
+
+            error = null
+        } catch (t: Throwable) {
+            error = t.message ?: t.toString()
+            markets = emptyList()
+            balances = emptyList()
+        } finally {
+            loading = false
+        }
+    }
+
+    val normalized = selectedSymbol.uppercase(Locale.US)
+    val selectedMarket = markets.firstOrNull { it.symbol.uppercase(Locale.US) == normalized }
+    val mid = parseDecimalSafe(selectedMarket?.price)
+
+    val (base, quote) = parseSymbolParts(normalized)
+
+    val baseBal = balances.firstOrNull { it.symbol.uppercase(Locale.US) == base }?.balance
+    val quoteBal = balances.firstOrNull { it.symbol.uppercase(Locale.US) == quote }?.balance
+    val baseAvail = parseDecimalSafe(baseBal)
+    val quoteAvail = parseDecimalSafe(quoteBal)
+
+    val book = remember(normalized, mid) { generatePseudoOrderBook(normalized, mid) }
+
+    LaunchedEffect(usePercent, side, type, mid, quoteAvail, baseAvail) {
+        val p = usePercent.coerceIn(0f, 1f)
+        if (p <= 0f) return@LaunchedEffect
+
+        if (side == TradeSide.BUY) {
+            val spend = quoteAvail.multiply(BigDecimal(p.toDouble()))
+            if (type == TradeType.MARKET) {
+                val qty = if (mid > BigDecimal.ZERO) spend.divide(mid, 8, RoundingMode.DOWN) else BigDecimal.ZERO
+                amountText = qty.toPlainString()
+            } else {
+                val lp = parseDecimalSafe(limitPriceText).takeIf { it > BigDecimal.ZERO } ?: mid
+                val qty = if (lp > BigDecimal.ZERO) spend.divide(lp, 8, RoundingMode.DOWN) else BigDecimal.ZERO
+                amountText = qty.toPlainString()
+            }
+        } else {
+            val qty = baseAvail.multiply(BigDecimal(p.toDouble())).setScale(8, RoundingMode.DOWN)
+            amountText = qty.toPlainString()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Spot", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    "Trade like Bitunix (UI-first)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = { reloadKey++ }) {
+                Text("Refresh", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+
+        if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        error?.let { Text("Error: $it", color = MaterialTheme.colorScheme.error) }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0F1520))
+                                .clickable { symbolMenuOpen = true }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                normalized,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("▼", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        DropdownMenu(
+                            expanded = symbolMenuOpen,
+                            onDismissRequest = { symbolMenuOpen = false },
+                            containerColor = Color(0xFF101621)
+                        ) {
+                            val list = markets.map { it.symbol.uppercase(Locale.US) }
+                                .distinct()
+                                .sorted()
+                                .take(60)
+
+                            list.forEach { sym ->
+                                DropdownMenuItem(
+                                    text = { Text(sym, color = MaterialTheme.colorScheme.onSurface) },
+                                    onClick = {
+                                        selectedSymbol = sym
+                                        symbolMenuOpen = false
+                                        usePercent = 0f
+                                    }
+                                )
+                            }
+
+                            if (markets.isEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("No markets", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    onClick = { symbolMenuOpen = false }
+                                )
+                            }
+                        }
+                    }
+
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            selectedMarket?.price ?: "—",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (selectedMarket != null) {
+                            ChangeChip(selectedMarket.change24hDouble)
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = { /* later */ },
+                        shape = RoundedCornerShape(999.dp)
+                    ) { Text("Chart") }
+
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = { /* later */ },
+                        shape = RoundedCornerShape(999.dp)
+                    ) { Text("More") }
+                }
+            }
+        }
+
+        // Main trade layout
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 520.dp
+
+            if (wide) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SpotOrderBookPanel(
+                        modifier = Modifier.weight(1f),
+                        book = book,
+                        mid = mid
+                    )
+
+                    SpotOrderFormPanel(
+                        modifier = Modifier.weight(1f),
+                        base = base,
+                        quote = quote,
+                        baseAvail = baseAvail,
+                        quoteAvail = quoteAvail,
+                        mid = mid,
+                        side = side,
+                        onSideChange = { side = it; usePercent = 0f },
+                        type = type,
+                        onTypeChange = { type = it; usePercent = 0f },
+                        limitPriceText = limitPriceText,
+                        onLimitPriceText = { limitPriceText = it },
+                        amountText = amountText,
+                        onAmountText = { amountText = it },
+                        percent = usePercent,
+                        onPercentChange = { usePercent = it }
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        SpotOrderBookPanel(
+                            modifier = Modifier.fillMaxWidth(),
+                            book = book,
+                            mid = mid
+                        )
+                    }
+                    item {
+                        SpotOrderFormPanel(
+                            modifier = Modifier.fillMaxWidth(),
+                            base = base,
+                            quote = quote,
+                            baseAvail = baseAvail,
+                            quoteAvail = quoteAvail,
+                            mid = mid,
+                            side = side,
+                            onSideChange = { side = it; usePercent = 0f },
+                            type = type,
+                            onTypeChange = { type = it; usePercent = 0f },
+                            limitPriceText = limitPriceText,
+                            onLimitPriceText = { limitPriceText = it },
+                            amountText = amountText,
+                            onAmountText = { amountText = it },
+                            percent = usePercent,
+                            onPercentChange = { usePercent = it }
+                        )
+                    }
+                    item { SpotOpenOrdersPanel() }
+                    item { Spacer(Modifier.height(18.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotOrderBookPanel(
+    modifier: Modifier,
+    book: List<BookRow>,
+    mid: BigDecimal
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Orderbook", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Mid: ${if (mid > BigDecimal.ZERO) mid.setScale(2, RoundingMode.DOWN).toPlainString() else "—"}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Price", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text("Amount", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+
+            HorizontalDivider(color = Color(0xFF1B2433))
+
+            val asks = book.filter { it.isAsk }
+            val bids = book.filter { !it.isAsk }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                asks.forEach { r ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            r.price.toPlainString(),
+                            color = Color(0xFFF87171),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            r.qty.toPlainString(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFF1B2433))
+
+                bids.forEach { r ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            r.price.toPlainString(),
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            r.qty.toPlainString(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Orderbook is local/mock until we add spot orderbook API.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotOrderFormPanel(
+    modifier: Modifier,
+    base: String,
+    quote: String,
+    baseAvail: BigDecimal,
+    quoteAvail: BigDecimal,
+    mid: BigDecimal,
+    side: TradeSide,
+    onSideChange: (TradeSide) -> Unit,
+    type: TradeType,
+    onTypeChange: (TradeType) -> Unit,
+    limitPriceText: String,
+    onLimitPriceText: (String) -> Unit,
+    amountText: String,
+    onAmountText: (String) -> Unit,
+    percent: Float,
+    onPercentChange: (Float) -> Unit
+) {
+    val buySelected = side == TradeSide.BUY
+    val buyColor = MaterialTheme.colorScheme.primary
+    val sellColor = MaterialTheme.colorScheme.error
+
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSideChange(TradeSide.BUY) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (buySelected) buyColor else Color(0xFF0F1520),
+                        contentColor = if (buySelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                    )
+                ) { Text("Buy") }
+
+                Button(
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSideChange(TradeSide.SELL) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (!buySelected) sellColor else Color(0xFF0F1520),
+                        contentColor = if (!buySelected) Color(0xFF0B0F14) else MaterialTheme.colorScheme.onSurface
+                    )
+                ) { Text("Sell") }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { onTypeChange(TradeType.LIMIT) },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        "Limit",
+                        color = if (type == TradeType.LIMIT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { onTypeChange(TradeType.MARKET) },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        "Market",
+                        color = if (type == TradeType.MARKET) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (type == TradeType.LIMIT) {
+                OutlinedTextField(
+                    value = limitPriceText,
+                    onValueChange = { onLimitPriceText(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Order price ($quote)") }
+                )
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1520))
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Market Price", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (mid > BigDecimal.ZERO) mid.setScale(2, RoundingMode.DOWN).toPlainString() else "—",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { onAmountText(it) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Amount ($base)") }
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Slider(
+                    value = percent,
+                    onValueChange = { onPercentChange(it.coerceIn(0f, 1f)) }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    listOf(0.25f to "25%", 0.5f to "50%", 0.75f to "75%", 1f to "100%").forEach { (p, label) ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF0F1520))
+                                .clickable { onPercentChange(p) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1520))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Available", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("$quote:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatQty(quoteAvail), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("$base:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatQty(baseAvail), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            val btnText = if (buySelected) "Buy $base" else "Sell $base"
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { /* Phase-2: connect to spot order API */ },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (buySelected) buyColor else sellColor,
+                    contentColor = if (buySelected) MaterialTheme.colorScheme.onPrimary else Color(0xFF0B0F14)
+                )
+            ) {
+                Text(btnText, fontWeight = FontWeight.SemiBold)
+            }
+
+            Text(
+                "Phase-2: connect this button to /api/orders + show Open Orders here.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpotOpenOrdersPanel() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(left = "Open Orders", right = "0")
+            HorizontalDivider(color = Color(0xFF1B2433))
+            Text(
+                "Open Orders will be loaded after we wire /api/orders endpoints.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @Composable
 private fun FuturesScreen() {
     Column(
@@ -1053,22 +1663,6 @@ private fun FuturesScreen() {
         Text("Futures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
         Text(
             "فاز بعدی: Positions / PnL / Leverage دقیقاً مثل Bitunix (با API های futures).",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun TradeScreen() {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text("Trade", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-        Text(
-            "فاز بعدی: OrderBook + Buy/Sell panel دقیقاً مثل Bitunix (با API های spot).",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -1205,6 +1799,3 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
         )
     }
 }
-
-
-
