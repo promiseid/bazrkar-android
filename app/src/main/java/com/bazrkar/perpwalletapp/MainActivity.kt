@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -307,7 +308,6 @@ private fun TopValueCard(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // ✅ سازگار با پروژه شما (بدون نیاز به Visibility icons)
                     Icon(
                         imageVector = Icons.Filled.Info,
                         contentDescription = "Toggle",
@@ -1131,6 +1131,11 @@ private fun TradeScreen() {
     var amountText by remember { mutableStateOf("") }
     var usePercent by remember { mutableStateOf(0f) }
 
+    // order UI state
+    var orderLoading by remember { mutableStateOf(false) }
+    var orderMessage by remember { mutableStateOf<String?>(null) }
+    var orderError by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(reloadKey) {
         loading = true
         try {
@@ -1156,6 +1161,7 @@ private fun TradeScreen() {
 
     val normalized = selectedSymbol.uppercase(Locale.US)
     val selectedMarket = markets.firstOrNull { it.symbol.uppercase(Locale.US) == normalized }
+    val marketId = selectedMarket?.id
     val mid = parseDecimalSafe(selectedMarket?.price)
 
     val (base, quote) = parseSymbolParts(normalized)
@@ -1167,13 +1173,15 @@ private fun TradeScreen() {
 
     val book = remember(normalized, mid) { generatePseudoOrderBook(normalized, mid) }
 
-    LaunchedEffect(usePercent, side, type, mid, quoteAvail, baseAvail) {
+    LaunchedEffect(usePercent, side, type, mid, quoteAvail, baseAvail, limitPriceText) {
         val p = usePercent.coerceIn(0f, 1f)
         if (p <= 0f) return@LaunchedEffect
 
         if (side == TradeSide.BUY) {
             val spend = quoteAvail.multiply(BigDecimal(p.toDouble()))
             if (type == TradeType.MARKET) {
+                // برای Market Buy بهتره spend (quote) داشته باشیم؛ ولی چون UI amountText "Amount(base)" هست،
+                // ما baseQty رو از روی mid تخمین می‌زنیم.
                 val qty = if (mid > BigDecimal.ZERO) spend.divide(mid, 8, RoundingMode.DOWN) else BigDecimal.ZERO
                 amountText = qty.toPlainString()
             } else {
@@ -1184,6 +1192,78 @@ private fun TradeScreen() {
         } else {
             val qty = baseAvail.multiply(BigDecimal(p.toDouble())).setScale(8, RoundingMode.DOWN)
             amountText = qty.toPlainString()
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+
+    fun submitOrder() {
+        orderMessage = null
+        orderError = null
+
+        val mId = marketId
+        if (mId == null) {
+            orderError = "Market ID is missing (markets API must include id)."
+            return
+        }
+
+        val qtyBase = parseDecimalSafe(amountText)
+        if (qtyBase <= BigDecimal.ZERO) {
+            orderError = "Amount must be > 0"
+            return
+        }
+
+        if (type == TradeType.LIMIT) {
+            val px = parseDecimalSafe(limitPriceText)
+            if (px <= BigDecimal.ZERO) {
+                orderError = "Limit price must be > 0"
+                return
+            }
+        }
+
+        orderLoading = true
+        scope.launch {
+            try {
+                val res = if (type == TradeType.LIMIT) {
+                    // limit: amount=base qty, price=quote
+                    val px = parseDecimalSafe(limitPriceText).setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                    ExchangeApi.placeLimitOrder(
+                        marketId = mId,
+                        side = if (side == TradeSide.BUY) "buy" else "sell",
+                        amount = qtyBase.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString(),
+                        price = px,
+                        clientOrderId = null,
+                        idempotencyKey = null
+                    )
+                } else {
+                    // market:
+                    if (side == TradeSide.BUY) {
+                        // API expects quote_amount; UI gives base qty => تبدیل به quote با mid
+                        val quoteAmount = qtyBase.multiply(mid).setScale(8, RoundingMode.DOWN)
+                            .stripTrailingZeros().toPlainString()
+                        ExchangeApi.placeMarketBuy(
+                            marketId = mId,
+                            quoteAmount = quoteAmount,
+                            clientOrderId = null,
+                            idempotencyKey = null
+                        )
+                    } else {
+                        ExchangeApi.placeMarketSell(
+                            marketId = mId,
+                            amount = qtyBase.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString(),
+                            clientOrderId = null,
+                            idempotencyKey = null
+                        )
+                    }
+                }
+
+                val oid = res.order?.id?.toString() ?: "—"
+                orderMessage = "Order placed. id=$oid"
+            } catch (t: Throwable) {
+                orderError = "Order error: ${t.message ?: t.toString()}"
+            } finally {
+                orderLoading = false
+            }
         }
     }
 
@@ -1260,6 +1340,8 @@ private fun TradeScreen() {
                                         selectedSymbol = sym
                                         symbolMenuOpen = false
                                         usePercent = 0f
+                                        orderMessage = null
+                                        orderError = null
                                     }
                                 )
                             }
@@ -1301,7 +1383,6 @@ private fun TradeScreen() {
             }
         }
 
-        // Main trade layout
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wide = maxWidth >= 520.dp
 
@@ -1324,15 +1405,19 @@ private fun TradeScreen() {
                         quoteAvail = quoteAvail,
                         mid = mid,
                         side = side,
-                        onSideChange = { side = it; usePercent = 0f },
+                        onSideChange = { side = it; usePercent = 0f; orderMessage = null; orderError = null },
                         type = type,
-                        onTypeChange = { type = it; usePercent = 0f },
+                        onTypeChange = { type = it; usePercent = 0f; orderMessage = null; orderError = null },
                         limitPriceText = limitPriceText,
                         onLimitPriceText = { limitPriceText = it },
                         amountText = amountText,
                         onAmountText = { amountText = it },
                         percent = usePercent,
-                        onPercentChange = { usePercent = it }
+                        onPercentChange = { usePercent = it },
+                        isSubmitting = orderLoading,
+                        message = orderMessage,
+                        error = orderError,
+                        onSubmit = { submitOrder() }
                     )
                 }
             } else {
@@ -1356,18 +1441,24 @@ private fun TradeScreen() {
                             quoteAvail = quoteAvail,
                             mid = mid,
                             side = side,
-                            onSideChange = { side = it; usePercent = 0f },
+                            onSideChange = { side = it; usePercent = 0f; orderMessage = null; orderError = null },
                             type = type,
-                            onTypeChange = { type = it; usePercent = 0f },
+                            onTypeChange = { type = it; usePercent = 0f; orderMessage = null; orderError = null },
                             limitPriceText = limitPriceText,
                             onLimitPriceText = { limitPriceText = it },
                             amountText = amountText,
                             onAmountText = { amountText = it },
                             percent = usePercent,
-                            onPercentChange = { usePercent = it }
+                            onPercentChange = { usePercent = it },
+                            isSubmitting = orderLoading,
+                            message = orderMessage,
+                            error = orderError,
+                            onSubmit = { submitOrder() }
                         )
                     }
-                    item { SpotOpenOrdersPanel() }
+                    item {
+                        SpotOpenOrdersPanel(marketId = marketId)
+                    }
                     item { Spacer(Modifier.height(18.dp)) }
                 }
             }
@@ -1479,7 +1570,11 @@ private fun SpotOrderFormPanel(
     amountText: String,
     onAmountText: (String) -> Unit,
     percent: Float,
-    onPercentChange: (Float) -> Unit
+    onPercentChange: (Float) -> Unit,
+    isSubmitting: Boolean,
+    message: String?,
+    error: String?,
+    onSubmit: () -> Unit
 ) {
     val buySelected = side == TradeSide.BUY
     val buyColor = MaterialTheme.colorScheme.primary
@@ -1543,7 +1638,11 @@ private fun SpotOrderFormPanel(
                     onValueChange = { onLimitPriceText(it) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Order price ($quote)") }
+                    label = { Text("Order price ($quote)") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    )
                 )
             } else {
                 Card(
@@ -1567,7 +1666,11 @@ private fun SpotOrderFormPanel(
                 onValueChange = { onAmountText(it) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("Amount ($base)") }
+                label = { Text("Amount ($base)") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                )
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1612,21 +1715,29 @@ private fun SpotOrderFormPanel(
                 }
             }
 
+            error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            message?.let {
+                Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+            }
+
             val btnText = if (buySelected) "Buy $base" else "Sell $base"
             Button(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = { /* Phase-2: connect to spot order API */ },
+                enabled = !isSubmitting,
+                onClick = onSubmit,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (buySelected) buyColor else sellColor,
                     contentColor = if (buySelected) MaterialTheme.colorScheme.onPrimary else Color(0xFF0B0F14)
                 )
             ) {
-                Text(btnText, fontWeight = FontWeight.SemiBold)
+                Text(if (isSubmitting) "Submitting..." else btnText, fontWeight = FontWeight.SemiBold)
             }
 
             Text(
-                "Phase-2: connect this button to /api/orders + show Open Orders here.",
+                "Now connected to /api/orders (limit/market).",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall
             )
@@ -1635,19 +1746,74 @@ private fun SpotOrderFormPanel(
 }
 
 @Composable
-private fun SpotOpenOrdersPanel() {
+private fun SpotOpenOrdersPanel(marketId: Long?) {
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var orders by remember { mutableStateOf<List<OrderDto>>(emptyList()) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reloadKey, marketId) {
+        loading = true
+        error = null
+        try {
+            orders = ExchangeApi.getOpenOrders(marketId = marketId, perPage = 20)
+        } catch (t: Throwable) {
+            error = t.message ?: t.toString()
+            orders = emptyList()
+        } finally {
+            loading = false
+        }
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF101621))
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader(left = "Open Orders", right = "0")
-            HorizontalDivider(color = Color(0xFF1B2433))
-            Text(
-                "Open Orders will be loaded after we wire /api/orders endpoints.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SectionHeader(
+                left = "Open Orders",
+                right = if (loading) "…" else orders.size.toString(),
+                onRightClick = { reloadKey++ }
             )
+            HorizontalDivider(color = Color(0xFF1B2433))
+
+            error?.let { Text("Error: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+            if (!loading && error == null && orders.isEmpty()) {
+                Text("No open orders.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            orders.take(10).forEachIndexed { idx, o ->
+                val side = (o.side ?: "—").uppercase(Locale.US)
+                val type = (o.type ?: "—").uppercase(Locale.US)
+                val status = (o.status ?: "—").uppercase(Locale.US)
+                val px = o.price ?: "—"
+                val amt = o.amount ?: (o.quote_amount ?: "—")
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("$side $type", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                        Text("status: $status", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("px: $px", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text("amt: $amt", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                if (idx != orders.take(10).lastIndex) HorizontalDivider(color = Color(0xFF1B2433))
+            }
+
+            TextButton(
+                onClick = { scope.launch { reloadKey++ } },
+                enabled = !loading
+            ) { Text("Refresh", color = MaterialTheme.colorScheme.primary) }
         }
     }
 }
@@ -1716,7 +1882,7 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Email") },
                     singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next
                     )
@@ -1729,7 +1895,7 @@ private fun LoginScreen(onLoggedIn: (email: String, token: String) -> Unit) {
                     label = { Text("Password") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Done
                     )
