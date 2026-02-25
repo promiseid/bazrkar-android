@@ -1,5 +1,6 @@
 package com.bazrkar.perpwalletapp
 
+import android.content.Context
 import android.os.Build
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -159,12 +160,18 @@ object ExchangeApi {
     // Real device -> adb reverse (requires: adb reverse tcp:18080 tcp:18080)
     private const val BASE_URL_DEVICE_ADB_REVERSE = "http://127.0.0.1:18080"
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    @Volatile
+    private var appContext: Context? = null
+
+    /**
+     * ✅ Must be called once (e.g. MainActivity.onCreate):
+     * ExchangeApi.init(applicationContext)
+     *
+     * Used by UnauthorizedInterceptor to clear auth on HTTP 401.
+     */
+    fun init(ctx: Context) {
+        appContext = ctx.applicationContext
+    }
 
     @Volatile
     var authToken: String? = null
@@ -181,8 +188,6 @@ object ExchangeApi {
     fun setBaseUrlOverride(url: String?) {
         baseUrlOverride = url?.trim()?.trimEnd('/')
     }
-
-    private fun bearerHeader(token: String) = "Bearer $token"
 
     private fun deviceName(): String {
         val model = (Build.MODEL ?: "android").take(60)
@@ -257,6 +262,17 @@ object ExchangeApi {
         return host + "/api" + p
     }
 
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        // ✅ Interceptors
+        .addInterceptor(CommonHeadersInterceptor { deviceName() })
+        .addInterceptor(AuthTokenInterceptor { authToken })
+        .addInterceptor(UnauthorizedInterceptor { appContext })
+        .build()
+
     // ------------------------ low-level helpers ------------------------
 
     private suspend fun postJson(
@@ -265,24 +281,20 @@ object ExchangeApi {
         withAuth: Boolean = false
     ): String = withContext(Dispatchers.IO) {
 
+        if (withAuth && authToken.isNullOrBlank()) {
+            throw IOException("Not logged in")
+        }
+
         val jsonBody = mapper.writeValueAsString(bodyMap)
         val body = jsonBody.toRequestBody(JSON)
 
         val url = buildUrl(path)
 
-        val builder = Request.Builder()
+        val request = Request.Builder()
             .url(url)
             .post(body)
-            .addHeader("Accept", "application/json")
             .addHeader("Content-Type", "application/json")
-            .addHeader("User-Agent", deviceName())
-
-        if (withAuth) {
-            val token = authToken ?: throw IOException("Not logged in")
-            builder.addHeader("Authorization", bearerHeader(token))
-        }
-
-        val request = builder.build()
+            .build()
 
         client.newCall(request).execute().use { resp ->
             val bodyStr = resp.body?.string()
@@ -296,20 +308,16 @@ object ExchangeApi {
     private suspend fun getJson(path: String, withAuth: Boolean): String =
         withContext(Dispatchers.IO) {
 
-            val url = buildUrl(path)
-
-            val builder = Request.Builder()
-                .url(url)
-                .get()
-                .addHeader("Accept", "application/json")
-                .addHeader("User-Agent", deviceName())
-
-            if (withAuth) {
-                val token = authToken ?: throw IOException("Not logged in")
-                builder.addHeader("Authorization", bearerHeader(token))
+            if (withAuth && authToken.isNullOrBlank()) {
+                throw IOException("Not logged in")
             }
 
-            val request = builder.build()
+            val url = buildUrl(path)
+
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .build()
 
             client.newCall(request).execute().use { resp ->
                 val bodyStr = resp.body?.string()
