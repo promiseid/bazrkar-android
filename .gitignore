@@ -1,13 +1,21 @@
-﻿# Gradle
+# Gradle
 .gradle/
-build/
+**/build/
+.kotlin/
 
-# Local config
-local.properties
+# Local Gradle JVM configuration
+.gradle/config.properties
 
-# Android Studio
-.idea/
+# Android Studio / IntelliJ
+.idea/workspace.xml
+.idea/caches/
+.idea/modules.xml
+.idea/shelf/
+.idea/httpRequests/
 *.iml
+
+# Local properties
+local.properties
 
 # OS
 .DS_Store
@@ -16,14 +24,30 @@ Thumbs.db
 # Logs
 *.log
 
-# Keystore (خیلی مهم)
+# Temporary files
+*.tmp
+*.bak
+
+# Generated APKs / artifacts
+*.apk
+*.aab
+
+# Secrets / local environment
+.env
+.env.*
+keystore.properties
 *.jks
 *.keystore
 
-# Local backups
-*.bak
-
-
-# local upgrade / temp backups
+# Project-local backups
 _upgrade_backup/
-app/src/main/java/com/bazrkar/perpwalletapp/*.bak*
+GIT_STATUS_BEFORE_CLEANUP.txt
+**/*.bak
+**/*.bak*
+**/*.tmp
+
+# IDE local state
+.idea/
+!.idea/.gitignore
+!.idea/codeStyles/
+!.idea/inspectionProfiles/
